@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -197,7 +198,7 @@ fun DoctorScreen(nav: NavController, plantId: String?, followup: Boolean, sympto
             Spacer(Modifier.height(8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Naya / pata nahi", sel == null) { sel = null }
-                Services.store.plants.forEach { p -> Pill(p.hindi, sel == p.id) { sel = p.id } }
+                Services.store.plants.forEach { p -> Pill(p.label(), sel == p.id) { sel = p.id } }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -354,24 +355,23 @@ data class ChatMsg(val fromUser: Boolean, val text: String)
 
 @Composable
 fun Bubble(m: ChatMsg) {
-    val shape = RoundedCornerShape(22.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start) {
         if (m.fromUser) {
-            Box(
-                Modifier
-                    .widthIn(max = 300.dp)
-                    .clip(shape)
-                    .background(Brush.horizontalGradient(listOf(PD.lime, PD.emerald)))
-                    .padding(14.dp)
-            ) { Txt(m.text, 16, color = PD.ink) }
+            NeoBox(
+                Modifier.widthIn(max = 300.dp), fill = PD.cyan, corner = 18.dp, shadow = 3.dp, border = 2.5.dp,
+                pad = PaddingValues(12.dp)
+            ) { Txt(m.text, 15, FontWeight.Medium) }
         } else {
-            Glass(Modifier.widthIn(max = 330.dp), corner = 22.dp) {
+            NeoBox(
+                Modifier.widthIn(max = 330.dp), fill = Color.White, corner = 18.dp, shadow = 3.dp, border = 2.5.dp,
+                pad = PaddingValues(12.dp)
+            ) {
                 if (m.text.isBlank()) {
                     ShimmerBar(Modifier.width(220.dp))
                     Spacer(Modifier.height(8.dp))
                     ShimmerBar(Modifier.width(150.dp))
                 } else {
-                    Txt(m.text, 16)
+                    Txt(m.text, 15, FontWeight.Medium)
                 }
             }
         }
@@ -451,7 +451,7 @@ fun AskScreen(nav: NavController, plantId: String?, autostart: Boolean) {
         Column(Modifier.fillMaxSize()) {
             TopBar("Poochho", { nav.popBackStack() }) {
                 if (plant != null) {
-                    Pill(plant.hindi, true) {}
+                    Pill(plant.label(), true) {}
                     Spacer(Modifier.width(8.dp))
                 }
             }

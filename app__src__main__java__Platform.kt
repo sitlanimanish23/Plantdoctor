@@ -12,6 +12,9 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,12 +28,22 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** Phone ki sabse achhi Hindi awaaz chunta hai. Hindi voice na ho to chup rehta hai. */
+/** Premium: Gemini ki natural awaaz. Fail ho to phone ki Hindi awaaz. */
 class Speaker(ctx: Context) {
     private var tts: TextToSpeech? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var job: Job? = null
+    private var track: AudioTrack? = null
     var hindiReady by mutableStateOf(false)
         private set
 
@@ -55,11 +68,64 @@ class Speaker(ctx: Context) {
         }
     }
 
+    private fun sys(text: String) {
+        if (hindiReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pd")
+    }
+
     fun speak(text: String) {
-        if (hindiReady && text.isNotBlank()) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pd")
+        stop()
+        if (text.isBlank()) return
+        val s = Services.settings
+        if (!(s.premiumVoice && s.apiKey.isNotBlank())) {
+            sys(text)
+            return
+        }
+        job = scope.launch {
+            try {
+                val (pcm, rate) = Services.brain.tts(text)
+                play(pcm, rate)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.add("W", "Premium awaaz fail: " + (e.message ?: e.toString()))
+                sys(text)
+            }
+        }
+    }
+
+    private suspend fun play(pcm: ByteArray, rate: Int) = withContext(Dispatchers.IO) {
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(pcm.size)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        t.write(pcm, 0, pcm.size)
+        track = t
+        t.play()
     }
 
     fun stop() {
+        job?.cancel()
+        job = null
+        try {
+            track?.stop()
+            track?.release()
+        } catch (e: Exception) {
+            // ignore
+        }
+        track = null
         tts?.stop()
     }
 }

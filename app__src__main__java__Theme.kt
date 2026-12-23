@@ -4,25 +4,26 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -45,10 +46,9 @@ import androidx.compose.material.icons.filled.Grass
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,15 +59,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,28 +78,42 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object PD {
-    val bg0 = Color(0xFF020E07)
-    val bg1 = Color(0xFF06261A)
-    val lime = Color(0xFF9CFF57)
-    val emerald = Color(0xFF1DD48A)
-    val text = Color(0xFFE9FBEF)
-    val muted = Color(0xFF9DBAA8)
-    val amber = Color(0xFFFFC857)
-    val danger = Color(0xFFFF7A7A)
-    val ink = Color(0xFF03210F)
+    val cream = Color(0xFFFFF7EA)
+    val ink = Color(0xFF0D0D0D)
+    val text = ink
+    val muted = Color(0xFF5B564C)
+    val yellow = Color(0xFFFFE500)
+    val cyan = Color(0xFF5CE1E6)
+    val pink = Color(0xFFFF8FB1)
+    val red = Color(0xFFFF4F6D)
+    val green = Color(0xFF8DF53A)
+    val purple = Color(0xFFC4B1FF)
+    val blue = Color(0xFF2B3AE0)
+    // text/icon accents that must stay readable on cream
+    val lime = Color(0xFF0B7A3B)
+    val emerald = Color(0xFF0E9F6E)
+    val amber = Color(0xFFB45309)
+    val danger = Color(0xFFD01F45)
 }
+
+val DisplayFont = FontFamily(Font(R.font.archivo_black, FontWeight.Black))
+val BodyFont = FontFamily(
+    Font(R.font.poppins_regular, FontWeight.Normal),
+    Font(R.font.poppins_medium, FontWeight.Medium),
+    Font(R.font.poppins_bold, FontWeight.Bold)
+)
 
 @Composable
 fun PlantTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = PD.lime,
-            onPrimary = PD.ink,
-            secondary = PD.emerald,
-            background = PD.bg0,
-            surface = PD.bg1,
-            onSurface = PD.text,
-            onBackground = PD.text
+        colorScheme = lightColorScheme(
+            primary = PD.ink,
+            onPrimary = Color.White,
+            secondary = PD.green,
+            background = PD.cream,
+            surface = Color.White,
+            onSurface = PD.ink,
+            onBackground = PD.ink
         ),
         content = content
     )
@@ -109,6 +125,7 @@ fun rememberHaptic(): () -> Unit {
     return { h.performHapticFeedback(HapticFeedbackType.LongPress) }
 }
 
+/** serif = true ka matlab ab "display" (bhaari Archivo Black) font. */
 @Composable
 fun Txt(
     text: String,
@@ -117,52 +134,77 @@ fun Txt(
     color: Color = PD.text,
     modifier: Modifier = Modifier,
     align: TextAlign? = null,
-    serif: Boolean = false
+    serif: Boolean = false,
+    caps: Boolean = false
 ) {
     Text(
-        text = text,
+        text = if (caps) text.uppercase() else text,
         modifier = modifier,
         color = color,
         fontSize = size.sp,
-        fontWeight = weight,
+        fontWeight = if (serif) FontWeight.Black else weight,
         textAlign = align,
-        lineHeight = (size * 1.35f).sp,
-        fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif
+        lineHeight = (size * (if (serif) 1.15f else 1.4f)).sp,
+        letterSpacing = if (serif) (-0.3).sp else 0.sp,
+        fontFamily = if (serif) DisplayFont else BodyFont
     )
 }
 
+/** Cream kaagaz par halka grid. */
 @Composable
 fun Aurora(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val t = rememberInfiniteTransition(label = "aurora")
-    val a = t.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "a"
-    )
-    val b = t.animateFloat(
-        initialValue = 1f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(13000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b"
-    )
     Box(
         modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(PD.bg1, PD.bg0)))
+            .background(PD.cream)
             .drawBehind {
-                val r = size.width * 0.95f
-                val c1 = Offset(size.width * (0.1f + 0.7f * a.value), size.height * 0.10f)
-                drawCircle(
-                    brush = Brush.radialGradient(listOf(PD.emerald.copy(alpha = 0.30f), Color.Transparent), center = c1, radius = r),
-                    radius = r, center = c1
-                )
-                val c2 = Offset(size.width * (0.2f + 0.7f * b.value), size.height * 0.92f)
-                drawCircle(
-                    brush = Brush.radialGradient(listOf(PD.lime.copy(alpha = 0.16f), Color.Transparent), center = c2, radius = r),
-                    radius = r, center = c2
-                )
+                val step = 28.dp.toPx()
+                val c = Color.Black.copy(alpha = 0.05f)
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
+                    x += step
+                }
+                var y = 0f
+                while (y < size.height) {
+                    drawLine(c, Offset(0f, y), Offset(size.width, y), 1f)
+                    y += step
+                }
             },
         content = content
     )
+}
+
+/** Neo-brutalism ka buniyaadi dabba: moti kaali border + kathor offset shadow. Dabane par card shadow mein ghus jaata hai. */
+@Composable
+fun NeoBox(
+    modifier: Modifier = Modifier,
+    fill: Color = Color.White,
+    corner: Dp = 20.dp,
+    shadow: Dp = 5.dp,
+    border: Dp = 3.dp,
+    pad: PaddingValues = PaddingValues(16.dp),
+    align: Alignment.Horizontal = Alignment.Start,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val press by animateDpAsState(targetValue = if (pressed) shadow else 0.dp, animationSpec = tween(70), label = "neo")
+    val shape = RoundedCornerShape(corner)
+    var m = modifier
+        .padding(end = shadow, bottom = shadow)
+        .drawBehind {
+            drawRoundRect(Color.Black, Offset(shadow.toPx(), shadow.toPx()), size, CornerRadius(corner.toPx()))
+        }
+        .graphicsLayer { translationX = press.toPx(); translationY = press.toPx() }
+        .clip(shape)
+        .background(fill)
+        .border(border, Color.Black, shape)
+    if (onClick != null) {
+        m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
+    }
+    Column(m.padding(pad), horizontalAlignment = align, content = content)
 }
 
 @Composable
@@ -170,25 +212,10 @@ fun Glass(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     corner: Dp = 26.dp,
+    fill: Color = Color.White,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-        label = "press"
-    )
-    val shape = RoundedCornerShape(corner)
-    var m = modifier
-        .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(shape)
-        .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.04f))))
-        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))), shape)
-    if (onClick != null) {
-        m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
-    }
-    Column(m.padding(18.dp), content = content)
+    NeoBox(modifier, fill, corner, onClick = onClick, content = content)
 }
 
 @Composable
@@ -197,66 +224,94 @@ fun GlowButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    fill: Color = PD.green,
     onClick: () -> Unit
 ) {
     val tick = rememberHaptic()
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-        label = "btn"
-    )
-    val shape = RoundedCornerShape(22.dp)
-    Row(
-        modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.45f }
-            .shadow(16.dp, shape, ambientColor = PD.lime, spotColor = PD.lime)
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(PD.lime, PD.emerald)))
-            .clickable(interactionSource = src, indication = null, enabled = enabled) { tick(); onClick() }
-            .padding(horizontal = 22.dp, vertical = 15.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+    NeoBox(
+        modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f },
+        fill = fill, corner = 16.dp, shadow = 5.dp, border = 3.dp,
+        pad = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        align = Alignment.CenterHorizontally,
+        onClick = if (enabled) ({ tick(); onClick() }) else null
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = PD.ink)
-            Spacer(Modifier.width(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = PD.ink)
+                Spacer(Modifier.width(8.dp))
+            }
+            Txt(text, 15, FontWeight.Bold, caps = true)
         }
-        Txt(text, 16, FontWeight.Bold, PD.ink)
     }
 }
 
 @Composable
 fun SoftButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Box(
-        modifier
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center
-    ) { Txt(text, 15, FontWeight.Medium) }
+    NeoBox(
+        modifier, fill = Color.White, corner = 14.dp, shadow = 3.dp, border = 2.5.dp,
+        pad = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        align = Alignment.CenterHorizontally, onClick = onClick
+    ) { Txt(text, 14, FontWeight.Medium) }
 }
 
 @Composable
 fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    val fill: Brush = if (selected) {
-        Brush.horizontalGradient(listOf(PD.lime, PD.emerald))
-    } else {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.05f)))
-    }
+    NeoBox(
+        fill = if (selected) PD.yellow else Color.White, corner = 50.dp, shadow = 3.dp, border = 2.5.dp,
+        pad = PaddingValues(horizontal = 14.dp, vertical = 8.dp), onClick = onClick
+    ) { Txt(text, 14, FontWeight.Medium) }
+}
+
+@Composable
+fun Tag(text: String, fill: Color = PD.yellow) {
+    NeoBox(
+        fill = fill, corner = 50.dp, shadow = 2.dp, border = 2.dp,
+        pad = PaddingValues(horizontal = 10.dp, vertical = 3.dp)
+    ) { Txt(text, 10, FontWeight.Bold, caps = true) }
+}
+
+@Composable
+fun IconBadge(icon: ImageVector, fill: Color = PD.yellow, box: Dp = 44.dp) {
     Box(
         Modifier
-            .clip(shape)
+            .size(box)
+            .drawBehind {
+                drawCircle(Color.Black, size.minDimension / 2f, center + Offset(3.dp.toPx(), 3.dp.toPx()))
+            }
+            .clip(CircleShape)
             .background(fill)
-            .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) { Txt(text, 14, FontWeight.Medium, if (selected) PD.ink else PD.text) }
+            .border(2.5.dp, Color.Black, CircleShape),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, contentDescription = null, tint = PD.ink, modifier = Modifier.size(box * 0.5f)) }
+}
+
+@Composable
+fun StatBox(value: String, label: String, fill: Color, modifier: Modifier = Modifier) {
+    NeoBox(modifier, fill = fill, corner = 18.dp, shadow = 4.dp, border = 3.dp, pad = PaddingValues(12.dp)) {
+        Txt(value, 28, serif = true)
+        Txt(label, 10, FontWeight.Bold, caps = true)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Ticker(text: String) {
+    NeoBox(
+        Modifier.fillMaxWidth(), fill = PD.yellow, corner = 12.dp, shadow = 3.dp, border = 2.5.dp,
+        pad = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 50.dp),
+            maxLines = 1,
+            softWrap = false,
+            fontFamily = BodyFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            letterSpacing = 1.sp,
+            color = PD.ink
+        )
+    }
 }
 
 @Composable
@@ -271,35 +326,29 @@ fun MicOrb(listening: Boolean, orb: Dp = 84.dp, modifier: Modifier = Modifier, o
     Box(
         modifier
             .size(orb)
+            .drawBehind {
+                if (listening) {
+                    for (i in 0..1) {
+                        val p = (pulse.value + i * 0.5f) % 1f
+                        drawCircle(
+                            color = Color.Black.copy(alpha = (1f - p) * 0.6f),
+                            radius = (size.minDimension / 2f) * (1f + p * 0.8f),
+                            style = Stroke(width = 3.dp.toPx())
+                        )
+                    }
+                }
+                drawCircle(Color.Black, size.minDimension / 2f, center + Offset(4.dp.toPx(), 4.dp.toPx()))
+            }
+            .clip(CircleShape)
+            .background(if (listening) PD.red else PD.pink)
+            .border(3.dp, Color.Black, CircleShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tick(); onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            if (listening) {
-                for (i in 0..1) {
-                    val p = (pulse.value + i * 0.5f) % 1f
-                    drawCircle(
-                        color = PD.lime.copy(alpha = (1f - p) * 0.35f),
-                        radius = (orb.toPx() / 2f) * (1f + p * 0.9f)
-                    )
-                }
-            }
-        }
-        Box(
-            Modifier
-                .size(orb)
-                .shadow(18.dp, CircleShape, ambientColor = PD.lime, spotColor = PD.lime)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(PD.lime, PD.emerald))),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                if (listening) Icons.Filled.GraphicEq else Icons.Filled.Mic,
-                contentDescription = "Mic",
-                tint = PD.ink,
-                modifier = Modifier.size(orb * 0.44f)
-            )
-        }
+        Icon(
+            if (listening) Icons.Filled.GraphicEq else Icons.Filled.Mic,
+            contentDescription = "Mic", tint = PD.ink, modifier = Modifier.size(orb * 0.46f)
+        )
     }
 }
 
@@ -315,11 +364,12 @@ fun ShimmerBar(modifier: Modifier = Modifier) {
         modifier
             .height(14.dp)
             .clip(RoundedCornerShape(7.dp))
+            .border(2.dp, Color.Black, RoundedCornerShape(7.dp))
             .drawBehind {
                 val w = size.width
                 drawRect(
                     Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f)),
+                        listOf(Color.Black.copy(alpha = 0.04f), Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.04f)),
                         startX = w * (x.value - 0.5f), endX = w * (x.value + 0.5f)
                     )
                 )
@@ -331,22 +381,14 @@ fun ShimmerBar(modifier: Modifier = Modifier) {
 fun Thinking(text: String) {
     val t = rememberInfiniteTransition(label = "think")
     val rot = t.animateFloat(
-        initialValue = -12f, targetValue = 12f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = -14f, targetValue = 14f,
+        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "rot"
     )
-    val sc = t.animateFloat(
-        initialValue = 0.9f, targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "sc"
-    )
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(
-            Icons.Filled.Eco, contentDescription = null, tint = PD.lime,
-            modifier = Modifier.size(54.dp).graphicsLayer { rotationZ = rot.value; scaleX = sc.value; scaleY = sc.value }
-        )
-        Spacer(Modifier.height(12.dp))
-        Txt(text, 16, color = PD.muted)
+        Box(Modifier.graphicsLayer { rotationZ = rot.value }) { IconBadge(Icons.Filled.Eco, PD.green, 68.dp) }
+        Spacer(Modifier.height(16.dp))
+        Txt(text, 15, FontWeight.Bold, caps = true)
         Spacer(Modifier.height(18.dp))
         ShimmerBar(Modifier.fillMaxWidth(0.9f))
         Spacer(Modifier.height(10.dp))
@@ -360,31 +402,29 @@ fun Thinking(text: String) {
 fun Appear(content: @Composable () -> Unit) {
     var on by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { on = true }
-    AnimatedVisibility(visible = on, enter = fadeIn(tween(350)) + expandVertically(tween(350))) { content() }
+    AnimatedVisibility(visible = on, enter = fadeIn(tween(300)) + expandVertically(tween(300))) { content() }
 }
 
 @Composable
 fun TopBar(title: String, onBack: (() -> Unit)?, trailing: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PD.text)
-            }
+            NeoBox(
+                fill = Color.White, corner = 14.dp, shadow = 3.dp, border = 2.5.dp,
+                pad = PaddingValues(8.dp), onClick = onBack
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PD.ink) }
+            Spacer(Modifier.width(12.dp))
         }
-        Txt(
-            title, 22, FontWeight.Bold, serif = true,
-            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 12.dp else 0.dp)
-        )
+        Txt(title, 22, serif = true, caps = true, modifier = Modifier.weight(1f))
         trailing()
     }
 }
 
 @Composable
 fun ScanHero(onClick: () -> Unit) {
-    val tick = rememberHaptic()
     val t = rememberInfiniteTransition(label = "hero")
     val sweep = t.animateFloat(
         initialValue = 0.12f, targetValue = 0.88f,
@@ -392,48 +432,43 @@ fun ScanHero(onClick: () -> Unit) {
         label = "sweep"
     )
     val breathe = t.animateFloat(
-        initialValue = 0.94f, targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0.94f, targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breathe"
     )
-    val shape = RoundedCornerShape(36.dp)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(260.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.03f))))
-            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.04f))), shape)
-            .clickable { tick(); onClick() }
+    NeoBox(
+        Modifier.fillMaxWidth(), fill = PD.cyan, corner = 30.dp, shadow = 7.dp, border = 3.5.dp,
+        pad = PaddingValues(14.dp), onClick = onClick
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val edge = 26.dp.toPx()
-            val len = 38.dp.toPx()
-            val sw = 4.dp.toPx()
-            val c = PD.lime
-            fun corner(cx: Float, cy: Float, dx: Float, dy: Float) {
-                drawLine(c, Offset(cx, cy), Offset(cx + dx * len, cy), sw, StrokeCap.Round)
-                drawLine(c, Offset(cx, cy), Offset(cx, cy + dy * len), sw, StrokeCap.Round)
+        Box(Modifier.fillMaxWidth().height(210.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val edge = 6.dp.toPx()
+                val len = 34.dp.toPx()
+                val sw = 4.dp.toPx()
+                fun corner(cx: Float, cy: Float, dx: Float, dy: Float) {
+                    drawLine(Color.Black, Offset(cx, cy), Offset(cx + dx * len, cy), sw, StrokeCap.Round)
+                    drawLine(Color.Black, Offset(cx, cy), Offset(cx, cy + dy * len), sw, StrokeCap.Round)
+                }
+                corner(edge, edge, 1f, 1f)
+                corner(size.width - edge, edge, -1f, 1f)
+                corner(edge, size.height - edge, 1f, -1f)
+                corner(size.width - edge, size.height - edge, -1f, -1f)
+                val sy = size.height * sweep.value
+                drawLine(Color.Black, Offset(edge, sy), Offset(size.width - edge, sy), 3.dp.toPx())
             }
-            corner(edge, edge, 1f, 1f)
-            corner(size.width - edge, edge, -1f, 1f)
-            corner(edge, size.height - edge, 1f, -1f)
-            corner(size.width - edge, size.height - edge, -1f, -1f)
-            val sy = size.height * sweep.value
-            drawLine(
-                Brush.horizontalGradient(listOf(Color.Transparent, PD.lime, Color.Transparent)),
-                Offset(edge, sy), Offset(size.width - edge, sy), 3.dp.toPx()
-            )
-        }
-        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                Icons.Filled.Eco, contentDescription = null, tint = PD.lime,
-                modifier = Modifier.size(64.dp).graphicsLayer { scaleX = breathe.value; scaleY = breathe.value }
-            )
-            Spacer(Modifier.height(12.dp))
-            Txt("Paudha pehchano", 24, FontWeight.Bold, serif = true)
-            Spacer(Modifier.height(4.dp))
-            Txt("2 photo. Naam, roshni, khaad. Sab ek jagah.", 13, color = PD.muted)
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.graphicsLayer { scaleX = breathe.value; scaleY = breathe.value }) {
+                    IconBadge(Icons.Filled.Eco, Color.White, 64.dp)
+                }
+                Spacer(Modifier.height(14.dp))
+                Txt("Paudha pehchano", 25, serif = true, caps = true)
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    Tag("2 photo", PD.yellow)
+                    Spacer(Modifier.width(6.dp))
+                    Tag("AI + PlantNet", PD.pink)
+                }
+            }
         }
     }
 }
@@ -444,31 +479,27 @@ fun RowScope.DockItem(icon: ImageVector, label: String, onClick: () -> Unit) {
         Modifier
             .weight(1f)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = PD.text)
-        Txt(label, 12, color = PD.muted)
+        Icon(icon, contentDescription = label, tint = PD.ink)
+        Txt(label, 10, FontWeight.Bold, caps = true)
     }
 }
 
 @Composable
 fun Dock(modifier: Modifier = Modifier, onPlants: () -> Unit, onMic: () -> Unit, onDoctor: () -> Unit) {
-    val shape = RoundedCornerShape(34.dp)
-    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 14.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(70.dp)
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xFF0E3A28).copy(alpha = 0.92f), Color(0xFF06241A).copy(alpha = 0.96f))))
-                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))), shape),
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
+        NeoBox(
+            Modifier.fillMaxWidth(), fill = Color.White, corner = 26.dp, shadow = 5.dp,
+            pad = PaddingValues(vertical = 10.dp)
         ) {
-            DockItem(Icons.Filled.Grass, "Paudhe", onPlants)
-            Spacer(Modifier.width(96.dp))
-            DockItem(Icons.Filled.LocalHospital, "Doctor", onDoctor)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                DockItem(Icons.Filled.Grass, "Paudhe", onPlants)
+                Spacer(Modifier.width(92.dp))
+                DockItem(Icons.Filled.LocalHospital, "Doctor", onDoctor)
+            }
         }
-        MicOrb(false, 74.dp, Modifier.align(Alignment.TopCenter).offset(y = (-22).dp), onMic)
+        MicOrb(false, 70.dp, Modifier.align(Alignment.TopCenter).offset(y = (-26).dp), onMic)
     }
 }

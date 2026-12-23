@@ -24,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -41,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
@@ -57,8 +57,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         )
         Services.init(this)
         startPlant = intent?.getStringExtra("plantId")
@@ -85,29 +85,26 @@ fun SplashScreen() {
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
         label = "logo"
     )
-    val a by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(700),
-        label = "alpha"
-    )
+    val a by animateFloatAsState(targetValue = if (shown) 1f else 0f, animationSpec = tween(600), label = "alpha")
     Aurora {
         Column(
             Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Image(
-                painterResource(R.drawable.app_logo),
-                contentDescription = "Plant Doctor",
-                modifier = Modifier
-                    .size(150.dp)
-                    .graphicsLayer { scaleX = s; scaleY = s; alpha = a }
-                    .clip(RoundedCornerShape(percent = 20))
-            )
-            Spacer(Modifier.height(24.dp))
-            Txt("Plant Doctor", 34, FontWeight.ExtraBold, serif = true, modifier = Modifier.graphicsLayer { alpha = a })
-            Spacer(Modifier.height(6.dp))
-            Txt("by STW Studio", 14, color = PD.muted, modifier = Modifier.graphicsLayer { alpha = a })
+            Box(Modifier.graphicsLayer { scaleX = s; scaleY = s; alpha = a }) {
+                NeoBox(fill = PD.yellow, corner = 34.dp, shadow = 9.dp, border = 4.dp, pad = PaddingValues(10.dp)) {
+                    Image(
+                        painterResource(R.drawable.app_logo),
+                        contentDescription = "Plant Doctor",
+                        modifier = Modifier.size(140.dp).clip(RoundedCornerShape(percent = 20))
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            Txt("Plant Doctor", 36, serif = true, caps = true, modifier = Modifier.graphicsLayer { alpha = a })
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.graphicsLayer { alpha = a }) { Tag("by STW Studio", PD.green) }
         }
     }
 }
@@ -115,6 +112,7 @@ fun SplashScreen() {
 @Composable
 fun PlantApp(startPlant: String?, consumed: () -> Unit) {
     var splash by remember { mutableStateOf(true) }
+    var onboarded by remember { mutableStateOf(Services.settings.onboarded) }
     val nav = rememberNavController()
     val ctx = LocalContext.current
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -122,54 +120,65 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
     LaunchedEffect(Unit) {
         delay(1500)
         splash = false
-        if (Build.VERSION.SDK_INT >= 33 &&
+    }
+    LaunchedEffect(onboarded) {
+        if (onboarded && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    LaunchedEffect(startPlant, splash) {
-        if (!splash && startPlant != null) {
+    LaunchedEffect(startPlant, splash, onboarded) {
+        if (!splash && onboarded && startPlant != null) {
             nav.navigate("doctor?plantId=" + startPlant + "&followup=true")
             consumed()
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        NavHost(
-            navController = nav,
-            startDestination = "home",
-            enterTransition = { fadeIn(tween(300)) + slideInHorizontally(tween(300)) { it / 10 } },
-            exitTransition = { fadeOut(tween(200)) },
-            popEnterTransition = { fadeIn(tween(300)) },
-            popExitTransition = { fadeOut(tween(200)) + slideOutHorizontally(tween(250)) { it / 10 } }
-        ) {
-            composable("home") { HomeScreen(nav) }
-            composable("scan") { ScanScreen(nav) }
-            composable(
-                "doctor?plantId={plantId}&followup={followup}&symptom={symptom}",
-                arguments = listOf(
-                    navArgument("plantId") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    navArgument("followup") { type = NavType.BoolType; defaultValue = false },
-                    navArgument("symptom") { type = NavType.StringType; nullable = true; defaultValue = null }
-                )
-            ) { e ->
-                DoctorScreen(
-                    nav, e.arguments?.getString("plantId"),
-                    e.arguments?.getBoolean("followup") ?: false,
-                    e.arguments?.getString("symptom")
-                )
+        if (!onboarded) {
+            OnboardScreen {
+                Services.settings.onboarded = true
+                Services.settings.save()
+                onboarded = true
             }
-            composable(
-                "ask?plantId={plantId}&autostart={autostart}",
-                arguments = listOf(
-                    navArgument("plantId") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    navArgument("autostart") { type = NavType.BoolType; defaultValue = false }
-                )
-            ) { e ->
-                AskScreen(nav, e.arguments?.getString("plantId"), e.arguments?.getBoolean("autostart") ?: false)
+        } else {
+            NavHost(
+                navController = nav,
+                startDestination = "home",
+                enterTransition = { fadeIn(tween(250)) + slideInHorizontally(tween(250)) { it / 10 } },
+                exitTransition = { fadeOut(tween(180)) },
+                popEnterTransition = { fadeIn(tween(250)) },
+                popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 10 } }
+            ) {
+                composable("home") { HomeScreen(nav) }
+                composable("scan") { ScanScreen(nav) }
+                composable(
+                    "doctor?plantId={plantId}&followup={followup}&symptom={symptom}",
+                    arguments = listOf(
+                        navArgument("plantId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("followup") { type = NavType.BoolType; defaultValue = false },
+                        navArgument("symptom") { type = NavType.StringType; nullable = true; defaultValue = null }
+                    )
+                ) { e ->
+                    DoctorScreen(
+                        nav, e.arguments?.getString("plantId"),
+                        e.arguments?.getBoolean("followup") ?: false,
+                        e.arguments?.getString("symptom")
+                    )
+                }
+                composable(
+                    "ask?plantId={plantId}&autostart={autostart}",
+                    arguments = listOf(
+                        navArgument("plantId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("autostart") { type = NavType.BoolType; defaultValue = false }
+                    )
+                ) { e ->
+                    AskScreen(nav, e.arguments?.getString("plantId"), e.arguments?.getBoolean("autostart") ?: false)
+                }
+                composable("plants") { PlantsScreen(nav) }
+                composable("plant/{id}") { e -> PlantDetailScreen(nav, e.arguments?.getString("id") ?: "") }
+                composable("settings") { SettingsScreen(nav) }
+                composable("appdoctor") { AppDoctorScreen(nav) }
             }
-            composable("plants") { PlantsScreen(nav) }
-            composable("plant/{id}") { e -> PlantDetailScreen(nav, e.arguments?.getString("id") ?: "") }
-            composable("settings") { SettingsScreen(nav) }
         }
         AnimatedVisibility(splash, exit = fadeOut(tween(450))) { SplashScreen() }
     }

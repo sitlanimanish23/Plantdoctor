@@ -1,5 +1,6 @@
 package com.stwstudio.plantdoctor
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -82,6 +83,8 @@ class Brain(
     private fun today(): String = SimpleDateFormat("d MMMM yyyy", Locale.ENGLISH).format(Date())
 
     private fun mainModel(): String = model().trim().ifBlank { "gemini-3.8-flash" }
+
+    private fun fastModel(): String = Services.settings.fastModel.trim().ifBlank { FAST_MODEL }
 
     private fun context(plant: Plant?, protocols: Boolean): String {
         val sb = StringBuilder()
@@ -180,7 +183,7 @@ class Brain(
         if (k.isEmpty()) throw BrainException("Pehle Settings mein free Gemini key daalo.")
         val plain = buildBody(task, images, history, json = true, think = false)
         val thinking = if (fast) null else buildBody(task, images, history, json = true, think = true)
-        val models = if (fast) listOf(FAST_MODEL) else listOf(mainModel(), FAST_MODEL).distinct()
+        val models = if (fast) listOf(fastModel()) else listOf(mainModel(), fastModel()).distinct()
         var last = "Kuch gadbad hui. Phir try karo."
         for (m in models) {
             var body = thinking ?: plain
@@ -226,10 +229,10 @@ class Brain(
             "\"confidence\": \"high ya medium ya low\", \"light\": \"ek line mein roshni\", " +
             "\"note\": \"chhoti baat ya khaali\", \"speech\": \"Devanagari mein naam aur roshni\"}. "
 
-    suspend fun identify(images: List<String>): PlantInfo = toInfo(
+    suspend fun identify(images: List<String>, hint: String = ""): PlantInfo = toInfo(
         call(
             "Kaam: paudhe ki pehchan. Photos: pehli patti ki close-up, doosri poora paudha, teesri (agar ho) phool. " +
-                infoFormat + "Agar photo se pakka pehchan nahi ho sakti to ok=false aur note mein bolo kaisi photo lo.",
+                infoFormat + "Agar photo se pakka pehchan nahi ho sakti to ok=false aur note mein bolo kaisi photo lo. " + hint,
             images
         )
     )
@@ -314,7 +317,7 @@ class Brain(
             "JSON ya markdown mat likho."
         val body = buildBody(task, emptyList(), history, json = false, think = false)
         var last = "Kuch gadbad hui. Phir try karo."
-        for (m in listOf(FAST_MODEL, mainModel()).distinct()) {
+        for (m in listOf(fastModel(), mainModel()).distinct()) {
             try {
                 val c = open(m, true, body, k)
                 val code = c.responseCode
@@ -348,6 +351,115 @@ class Brain(
                 throw e
             } catch (e: IOException) {
                 throw BrainException("Net nahi chal raha. Check karo.")
+            }
+        }
+        throw BrainException(last)
+    }
+
+    private fun getJson(path: String): JSONObject {
+        val k = key().trim()
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/" + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 30000
+        c.setRequestProperty("x-goog-api-key", k)
+        val code = c.responseCode
+        val txt = readAll(c, code)
+        if (code !in 200..299) {
+            errorText(code, txt)
+            throw BrainException("Model list nahi mili (" + code + ")")
+        }
+        return JSONObject(txt)
+    }
+
+    /** Model ka naam badal gaya ho to khud sahi model dhoondh kar set karta hai. */
+    suspend fun healModels(): String = withContext(Dispatchers.IO) {
+        if (key().isBlank()) throw BrainException("Pehle key daalo.")
+        val arr = getJson("models?pageSize=200").optJSONArray("models") ?: throw BrainException("Model list khaali aayi.")
+        val gen = ArrayList<String>()
+        val tts = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name").removePrefix("models/")
+            val methods = o.optJSONArray("supportedGenerationMethods")
+            var canGen = false
+            if (methods != null) {
+                for (j in 0 until methods.length()) {
+                    if (methods.optString(j) == "generateContent") canGen = true
+                }
+            }
+            if (!canGen || !name.startsWith("gemini-")) continue
+            if (name.contains("tts")) tts.add(name) else gen.add(name)
+        }
+        val bad = listOf("image", "audio", "live", "embedding", "robotics", "computer", "learn", "imagen", "veo", "exp", "vision", "customtools", "deep-research")
+        val ok = gen.filter { n -> bad.none { n.contains(it) } }
+        val order = compareBy<String>({ it.contains("preview") }).thenByDescending { it }
+        val flash = ok.filter { it.contains("flash") && !it.contains("lite") }.sortedWith(order)
+        val lite = ok.filter { it.contains("flash-lite") }.sortedWith(order)
+        val voice = tts.sortedWith(order)
+        val st = Services.settings
+        val notes = ArrayList<String>()
+        if (flash.isNotEmpty()) { st.model = flash.first(); notes.add("Model: " + flash.first()) }
+        if (lite.isNotEmpty()) { st.fastModel = lite.first(); notes.add("Tez model: " + lite.first()) }
+        if (voice.isNotEmpty()) { st.ttsModel = voice.first(); notes.add("Awaaz model: " + voice.first()) }
+        st.save()
+        if (notes.isEmpty()) "Is key par koi gemini model nahi mila." else notes.joinToString(". ") + " set kar diya."
+    }
+
+    suspend fun explainLog(log: String): String {
+        val o = call(
+            "Kaam: Android app Plant Doctor ka error log hai. Maalik coder nahi hai. Samjhao kya hua aur wo kya kare. " +
+                "Sirf JSON do: {\"diagnosis\": \"ek-do chhote vakya\", \"steps\": [\"step 1\", \"step 2\"]}. Log:\n" + log.take(3000),
+            fast = true
+        )
+        val sb = StringBuilder(o.str("diagnosis"))
+        val arr = o.optJSONArray("steps")
+        if (arr != null) {
+            for (i in 0 until arr.length()) sb.append("\n").append(i + 1).append(". ").append(arr.optString(i))
+        }
+        return sb.toString()
+    }
+
+    /** Gemini ki awaaz: (PCM bytes, sample rate). */
+    suspend fun tts(text: String): Pair<ByteArray, Int> = withContext(Dispatchers.IO) {
+        val k = key().trim()
+        if (k.isEmpty()) throw BrainException("Key nahi hai.")
+        val prompt = "Say in a warm, friendly, natural Indian Hindi tone, like a helpful gardening expert and a good friend: " + text
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
+                    .put(
+                        "speechConfig",
+                        JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Kore")))
+                    )
+            )
+            .toString()
+        var last = "Awaaz nahi bani."
+        for (m in listOf(Services.settings.ttsModel.trim(), "gemini-3.1-flash-tts-preview").distinct()) {
+            try {
+                val c = open(m, false, body, k)
+                val code = c.responseCode
+                val txt = readAll(c, code)
+                if (code in 200..299) {
+                    val part = JSONObject(txt).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+                    val inl = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                        ?: throw BrainException("Awaaz data nahi aaya.")
+                    val mime = inl.optString("mimeType", inl.optString("mime_type", ""))
+                    val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                    return@withContext Pair(Base64.decode(inl.getString("data"), Base64.DEFAULT), rate)
+                }
+                last = "Awaaz error " + code
+                AppLog.add("W", "TTS " + m + " -> " + code + ": " + txt.take(160))
+            } catch (e: BrainException) {
+                throw e
+            } catch (e: IOException) {
+                throw BrainException("Net nahi chal raha.")
+            } catch (e: JSONException) {
+                last = "Awaaz ka jawab samajh nahi aaya."
+                AppLog.add("W", last)
             }
         }
         throw BrainException(last)

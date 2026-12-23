@@ -12,12 +12,25 @@ android {
         applicationId = "com.stwstudio.plantdoctor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
     }
 
+    signingConfigs {
+        create("stw") {
+            storeFile = file("stw.p12")
+            storeType = "pkcs12"
+            storePassword = "stwplant2026"
+            keyAlias = "stw"
+            keyPassword = "stwplant2026"
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        debug { signingConfig = signingConfigs.getByName("stw") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("stw")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
