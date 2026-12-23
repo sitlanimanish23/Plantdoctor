@@ -28,7 +28,7 @@ import androidx.work.workDataOf
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** Phone ki apni awaaz se bolta hai. Hindi voice na ho to chup rehta hai. */
+/** Phone ki sabse achhi Hindi awaaz chunta hai. Hindi voice na ho to chup rehta hai. */
 class Speaker(ctx: Context) {
     private var tts: TextToSpeech? = null
     var hindiReady by mutableStateOf(false)
@@ -37,9 +37,20 @@ class Speaker(ctx: Context) {
     init {
         tts = TextToSpeech(ctx.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val r = tts?.setLanguage(Locale("hi", "IN"))
-                hindiReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-                tts?.setSpeechRate(0.95f)
+                val t = tts
+                val r = t?.setLanguage(Locale("hi", "IN"))
+                hindiReady = r != null && r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                if (hindiReady && t != null) {
+                    try {
+                        val best = t.voices
+                            ?.filter { it.locale.language == "hi" && it.features?.contains("notInstalled") != true }
+                            ?.maxByOrNull { it.quality }
+                        if (best != null) t.voice = best
+                    } catch (e: Exception) {
+                        // default voice hi chalegi
+                    }
+                    t.setSpeechRate(0.95f)
+                }
             }
         }
     }
@@ -63,7 +74,7 @@ class MicController(private val ctx: Context) {
 
     fun start(done: (String) -> Unit, fail: (String) -> Unit) {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
-            fail("Is phone mein voice recognition nahi mila. Typing se poochho.")
+            fail("Is phone mein voice recognition nahi mila. Likh kar poochho.")
             return
         }
         stop()

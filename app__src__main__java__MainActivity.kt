@@ -120,7 +120,7 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     LaunchedEffect(Unit) {
-        delay(1700)
+        delay(1500)
         splash = false
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -137,21 +137,26 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
         NavHost(
             navController = nav,
             startDestination = "home",
-            enterTransition = { fadeIn(tween(350)) + slideInHorizontally(tween(350)) { it / 8 } },
-            exitTransition = { fadeOut(tween(250)) },
-            popEnterTransition = { fadeIn(tween(350)) },
-            popExitTransition = { fadeOut(tween(250)) + slideOutHorizontally(tween(300)) { it / 8 } }
+            enterTransition = { fadeIn(tween(300)) + slideInHorizontally(tween(300)) { it / 10 } },
+            exitTransition = { fadeOut(tween(200)) },
+            popEnterTransition = { fadeIn(tween(300)) },
+            popExitTransition = { fadeOut(tween(200)) + slideOutHorizontally(tween(250)) { it / 10 } }
         ) {
             composable("home") { HomeScreen(nav) }
             composable("scan") { ScanScreen(nav) }
             composable(
-                "doctor?plantId={plantId}&followup={followup}",
+                "doctor?plantId={plantId}&followup={followup}&symptom={symptom}",
                 arguments = listOf(
                     navArgument("plantId") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    navArgument("followup") { type = NavType.BoolType; defaultValue = false }
+                    navArgument("followup") { type = NavType.BoolType; defaultValue = false },
+                    navArgument("symptom") { type = NavType.StringType; nullable = true; defaultValue = null }
                 )
             ) { e ->
-                DoctorScreen(nav, e.arguments?.getString("plantId"), e.arguments?.getBoolean("followup") ?: false)
+                DoctorScreen(
+                    nav, e.arguments?.getString("plantId"),
+                    e.arguments?.getBoolean("followup") ?: false,
+                    e.arguments?.getString("symptom")
+                )
             }
             composable(
                 "ask?plantId={plantId}&autostart={autostart}",
@@ -166,6 +171,6 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
             composable("plant/{id}") { e -> PlantDetailScreen(nav, e.arguments?.getString("id") ?: "") }
             composable("settings") { SettingsScreen(nav) }
         }
-        AnimatedVisibility(splash, exit = fadeOut(tween(500))) { SplashScreen() }
+        AnimatedVisibility(splash, exit = fadeOut(tween(450))) { SplashScreen() }
     }
 }

@@ -18,6 +18,9 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,7 +33,8 @@ data class PlantNote(
     val remedy: String,
     val savedAt: Long,
     val recheckDays: Int,
-    val open: Boolean
+    val open: Boolean,
+    val outcome: String = ""
 )
 
 data class Plant(
@@ -38,10 +42,10 @@ data class Plant(
     val hindi: String,
     val english: String,
     val light: String,
-    val fert: String = "",
-    val fertMonth: Int = -1,
     val notes: List<PlantNote> = emptyList()
 )
+
+fun plantFromKb(kb: KbPlant) = Plant(UUID.randomUUID().toString(), kb.hindi, kb.english, kb.light)
 
 sealed interface Op<out T> {
     data object Idle : Op<Nothing>
@@ -65,13 +69,12 @@ private fun Plant.toJson(): JSONObject {
     for (n in notes) {
         arr.put(
             JSONObject()
-                .put("problem", n.problem).put("remedy", n.remedy)
-                .put("savedAt", n.savedAt).put("recheckDays", n.recheckDays).put("open", n.open)
+                .put("problem", n.problem).put("remedy", n.remedy).put("savedAt", n.savedAt)
+                .put("recheckDays", n.recheckDays).put("open", n.open).put("outcome", n.outcome)
         )
     }
-    return JSONObject()
-        .put("id", id).put("hindi", hindi).put("english", english).put("light", light)
-        .put("fert", fert).put("fertMonth", fertMonth).put("notes", arr)
+    return JSONObject().put("id", id).put("hindi", hindi).put("english", english)
+        .put("light", light).put("notes", arr)
 }
 
 private fun JSONObject.toPlant(): Plant {
@@ -83,15 +86,12 @@ private fun JSONObject.toPlant(): Plant {
             list.add(
                 PlantNote(
                     n.optString("problem"), n.optString("remedy"), n.optLong("savedAt"),
-                    n.optInt("recheckDays"), n.optBoolean("open")
+                    n.optInt("recheckDays"), n.optBoolean("open"), n.optString("outcome")
                 )
             )
         }
     }
-    return Plant(
-        getString("id"), optString("hindi"), optString("english"), optString("light"),
-        optString("fert"), optInt("fertMonth", -1), list
-    )
+    return Plant(getString("id"), optString("hindi"), optString("english"), optString("light"), list)
 }
 
 class PlantStore(ctx: Context) {
@@ -101,11 +101,7 @@ class PlantStore(ctx: Context) {
 
     init {
         if (!sp.getBoolean("seeded", false)) {
-            plants = listOf(
-                Plant(UUID.randomUUID().toString(), "Tulsi", "Holy Basil", "Tez dhoop, roz 5-6 ghante ya zyada"),
-                Plant(UUID.randomUUID().toString(), "Gulab", "Rose", "Tez dhoop, roz 6 ghante ya zyada (subah ki dhoop sabse achhi)"),
-                Plant(UUID.randomUUID().toString(), "Mogra", "Arabian Jasmine", "Tez dhoop, roz 5-6 ghante")
-            )
+            plants = listOf("tulsi", "gulab", "mogra").mapNotNull { Kb.find(it) }.map { plantFromKb(it) }
             save()
             sp.edit().putBoolean("seeded", true).apply()
         }
@@ -133,15 +129,20 @@ class PlantStore(ctx: Context) {
     }
 }
 
+const val DEFAULT_ROUTINE =
+    "Har 2 din mein paani deta hoon. Jis paudhe ko zyada chahiye usme zyada, baaki mein sirf halka geela."
+
 class AppSettings(ctx: Context) {
     private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
     var apiKey by mutableStateOf(sp.getString("gemini", "") ?: "")
     var model by mutableStateOf(sp.getString("model", "gemini-3.8-flash") ?: "gemini-3.8-flash")
+    var routine by mutableStateOf(sp.getString("routine", DEFAULT_ROUTINE) ?: DEFAULT_ROUTINE)
     var voiceOn by mutableStateOf(sp.getBoolean("voice", true))
     fun save() {
         sp.edit()
             .putString("gemini", apiKey.trim())
             .putString("model", model.trim().ifBlank { "gemini-3.8-flash" })
+            .putString("routine", routine.trim().ifBlank { DEFAULT_ROUTINE })
             .putBoolean("voice", voiceOn)
             .apply()
     }
@@ -160,14 +161,14 @@ object Services {
         File(c.cacheDir, "photos").deleteRecursively()
         settings = AppSettings(c)
         store = PlantStore(c)
-        brain = Brain({ settings.apiKey }, { settings.model })
+        brain = Brain({ settings.apiKey }, { settings.model }, { settings.routine })
         speaker = Speaker(c)
         ready = true
     }
 }
 
 object ImageUtil {
-    fun loadScaled(file: File, maxSide: Int = 1280): Bitmap? {
+    fun loadScaled(file: File, maxSide: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var sample = 1
@@ -192,15 +193,17 @@ object ImageUtil {
     }
 
     fun b64(file: File): String {
-        val bmp = loadScaled(file) ?: return ""
+        val bmp = loadScaled(file, 1024) ?: return ""
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }
 
-suspend fun encodePhotos(files: List<File>): List<String> =
-    withContext(Dispatchers.Default) { files.map { ImageUtil.b64(it) }.filter { it.isNotEmpty() } }
+/** Photos ek saath (parallel) chhoti karke encode hoti hain. */
+suspend fun encodePhotos(files: List<File>): List<String> = coroutineScope {
+    files.map { f -> async(Dispatchers.Default) { ImageUtil.b64(f) } }.awaitAll().filter { it.isNotEmpty() }
+}
 
 fun newPhotoFile(ctx: Context): File {
     val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
