@@ -94,14 +94,16 @@ fun DoctorScreen(nav: NavController, plantId: String?, followup: Boolean, sympto
     var fu by remember { mutableStateOf<Op<FollowUp>>(Op.Idle) }
     var savedKey by remember { mutableStateOf("") }
 
-    val shoot = rememberCamera {
+    val onPhoto: (File) -> Unit = { f ->
         if (photos.size < 2) {
-            photos.add(it)
+            photos.add(f)
             d1 = Op.Idle; d2 = Op.Idle; fu = Op.Idle
             qs = emptyList()
             answers.clear()
         }
     }
+    val shoot = rememberCamera(onPhoto)
+    val pick = rememberGallery(onPhoto)
     DisposableEffect(Unit) { onDispose { photos.forEach { it.delete() } } }
     LaunchedEffect(node) {
         val nd = node
@@ -194,12 +196,7 @@ fun DoctorScreen(nav: NavController, plantId: String?, followup: Boolean, sympto
         }
 
         if (!isFollow && Services.store.plants.isNotEmpty()) {
-            Txt("Kaun sa paudha?", 15, color = PD.muted)
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Naya / pata nahi", sel == null) { sel = null }
-                Services.store.plants.forEach { p -> Pill(p.label(), sel == p.id) { sel = p.id } }
-            }
+            PlantPicker(sel) { sel = it }
             Spacer(Modifier.height(16.dp))
         }
 
@@ -265,11 +262,14 @@ fun DoctorScreen(nav: NavController, plantId: String?, followup: Boolean, sympto
             }
             if (photos.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { photos.forEach { Thumb(it, 90.dp) } }
+                photos.forEach { PhotoWarn(it) }
                 Spacer(Modifier.height(12.dp))
             }
             if (!working) {
                 if (photos.size < 2 && aiFin == null && fol == null) {
                     GlowButton("Photo lo", Modifier.fillMaxWidth(), Icons.Filled.CameraAlt) { shoot() }
+                    Spacer(Modifier.height(8.dp))
+                    SoftButton("Gallery se lo", Modifier.fillMaxWidth()) { pick() }
                     Spacer(Modifier.height(10.dp))
                 }
                 if (photos.isNotEmpty() && aiFin == null && fol == null && qs.isEmpty()) {

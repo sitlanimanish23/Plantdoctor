@@ -174,7 +174,10 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
                 ) { e ->
                     AskScreen(nav, e.arguments?.getString("plantId"), e.arguments?.getBoolean("autostart") ?: false)
                 }
-                composable("plants") { PlantsScreen(nav) }
+                composable(
+                    "plants?space={space}",
+                    arguments = listOf(navArgument("space") { type = NavType.StringType; nullable = true; defaultValue = null })
+                ) { e -> PlantsScreen(nav, e.arguments?.getString("space")) }
                 composable("plant/{id}") { e -> PlantDetailScreen(nav, e.arguments?.getString("id") ?: "") }
                 composable("settings") { SettingsScreen(nav) }
                 composable("appdoctor") { AppDoctorScreen(nav) }

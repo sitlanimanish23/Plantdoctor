@@ -25,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 data class PlantNote(
@@ -43,8 +45,22 @@ data class Plant(
     val light: String,
     val notes: List<PlantNote> = emptyList(),
     val nick: String = "",
-    val spot: String = ""
+    val spot: String = "",
+    val art: String = "",
+    val space: String = ""
 )
+
+data class Space(val id: String, val name: String, val kind: String)
+
+val SPACE_KINDS = listOf("Terrace", "Balcony", "Porch", "Veranda", "Compound", "Garden", "Rooftop", "Courtyard", "Indoor", "Window", "Greenhouse")
+
+fun spaceExposure(kind: String): String = when (kind.lowercase()) {
+    "terrace", "rooftop", "compound", "garden" -> "khuli jagah: seedhi dhoop, baarish, garmi-sardi ka seedha asar"
+    "balcony", "porch", "veranda", "courtyard" -> "aadhi dhaki jagah: dhoop thodi, baarish se kuch bachav"
+    "indoor", "window" -> "ghar ke andar: seedhi dhoop kam, mausam ka asar kam"
+    "greenhouse" -> "poori dhaki jagah: nami aur garmi zyada"
+    else -> ""
+}
 
 fun Plant.label(): String = nick.ifBlank { hindi }
 
@@ -80,6 +96,7 @@ private fun Plant.toJson(): JSONObject {
     }
     return JSONObject().put("id", id).put("hindi", hindi).put("english", english)
         .put("light", light).put("notes", arr).put("nick", nick).put("spot", spot)
+        .put("art", art).put("space", space)
 }
 
 private fun JSONObject.toPlant(): Plant {
@@ -98,7 +115,8 @@ private fun JSONObject.toPlant(): Plant {
     }
     return Plant(
         id = getString("id"), hindi = optString("hindi"), english = optString("english"),
-        light = optString("light"), notes = list, nick = optString("nick"), spot = optString("spot")
+        light = optString("light"), notes = list, nick = optString("nick"), spot = optString("spot"),
+        art = optString("art"), space = optString("space")
     )
 }
 
@@ -109,6 +127,8 @@ class PlantStore(private val ctx: Context) {
     var corrupt by mutableStateOf(false)
         private set
     var plants by mutableStateOf(load())
+        private set
+    var spaces by mutableStateOf(loadSpaces())
         private set
 
     init {
@@ -124,15 +144,57 @@ class PlantStore(private val ctx: Context) {
     fun update(p: Plant) { plants = plants.map { if (it.id == p.id) p else it }; save() }
     fun remove(id: String) { plants = plants.filter { it.id != id }; save() }
 
+    fun spaceOf(p: Plant): Space? = spaces.firstOrNull { it.id == p.space }
+
+    fun addSpace(name: String, kind: String): Space {
+        val sp2 = Space(UUID.randomUUID().toString(), name.trim().ifBlank { kind }, kind)
+        spaces = spaces + sp2
+        saveSpaces()
+        return sp2
+    }
+
+    fun removeSpace(id: String) {
+        spaces = spaces.filter { it.id != id }
+        plants = plants.map { if (it.space == id) it.copy(space = "") else it }
+        save()
+        saveSpaces()
+    }
+
+    private fun spacesJson(): JSONArray {
+        val a = JSONArray()
+        spaces.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("kind", it.kind)) }
+        return a
+    }
+
+    private fun saveSpaces() { sp.edit().putString("spaces", spacesJson().toString()).apply() }
+
+    private fun loadSpaces(): List<Space> {
+        val s = sp.getString("spaces", null) ?: return emptyList()
+        return try {
+            val a = JSONArray(s)
+            (0 until a.length()).map { val o = a.getJSONObject(it); Space(o.getString("id"), o.optString("name"), o.optString("kind")) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     fun exportJson(): String {
         val arr = JSONArray()
         plants.forEach { arr.put(it.toJson()) }
-        return JSONObject().put("app", "plantdoctor").put("v", 2).put("plants", arr).toString()
+        return JSONObject().put("app", "plantdoctor").put("v", 3).put("plants", arr).put("spaces", spacesJson()).toString()
     }
 
     /** Backup file se plants milaata hai (same id wale badal jaate hain). */
     fun importJson(text: String): Int {
-        val arr = JSONObject(text).getJSONArray("plants")
+        val root = JSONObject(text)
+        val arr = root.getJSONArray("plants")
+        val sa = root.optJSONArray("spaces")
+        if (sa != null) {
+            val inc = (0 until sa.length()).map { val o = sa.getJSONObject(it); Space(o.getString("id"), o.optString("name"), o.optString("kind")) }
+            val sids = inc.map { it.id }.toSet()
+            spaces = spaces.filter { it.id !in sids } + inc
+            saveSpaces()
+        }
         val incoming = (0 until arr.length()).map { arr.getJSONObject(it).toPlant() }
         val ids = incoming.map { it.id }.toSet()
         plants = plants.filter { it.id !in ids } + incoming
@@ -179,6 +241,7 @@ class AppSettings(ctx: Context) {
     var voiceOn by mutableStateOf(sp.getBoolean("voice", true))
     var premiumVoice by mutableStateOf(sp.getBoolean("premium", true))
     var onboarded by mutableStateOf(sp.getBoolean("onboarded", false))
+    var voiceName by mutableStateOf(sp.getString("voicename", "Kore") ?: "Kore")
     fun save() {
         sp.edit()
             .putString("gemini", apiKey.trim())
@@ -190,6 +253,7 @@ class AppSettings(ctx: Context) {
             .putBoolean("voice", voiceOn)
             .putBoolean("premium", premiumVoice)
             .putBoolean("onboarded", onboarded)
+            .putString("voicename", voiceName)
             .apply()
     }
 }
@@ -210,6 +274,17 @@ object Services {
         store = PlantStore(c)
         brain = Brain({ settings.apiKey }, { settings.model }, { settings.routine })
         speaker = Speaker(c)
+        Thread {
+            try {
+                val c2 = URL("https://generativelanguage.googleapis.com/").openConnection() as HttpURLConnection
+                c2.connectTimeout = 4000
+                c2.readTimeout = 4000
+                c2.requestMethod = "HEAD"
+                c2.responseCode
+            } catch (e: Exception) {
+                // sirf connection garam karne ke liye
+            }
+        }.start()
         ready = true
     }
 }
@@ -278,4 +353,59 @@ fun rememberCamera(onPhoto: (File) -> Unit): () -> Unit {
         pending = f
         launcher.launch(uriFor(ctx, f))
     }
+}
+
+object PhotoCheck {
+    /** Dhundhli ya andheri photo ho to chhota message; theek ho to null. */
+    fun warn(file: File): String? {
+        val bmp = ImageUtil.loadScaled(file, 160) ?: return null
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 8 || h < 8) return null
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        val g = FloatArray(w * h) { i ->
+            val c = px[i]
+            0.299f * ((c shr 16) and 255) + 0.587f * ((c shr 8) and 255) + 0.114f * (c and 255)
+        }
+        var mean = 0f
+        for (v in g) mean += v
+        mean /= g.size
+        var sum = 0.0
+        var sum2 = 0.0
+        var n = 0
+        for (y in 1 until h - 1) {
+            for (x in 1 until w - 1) {
+                val i = y * w + x
+                val lap = (4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]).toDouble()
+                sum += lap
+                sum2 += lap * lap
+                n++
+            }
+        }
+        val variance = if (n > 0) sum2 / n - (sum / n) * (sum / n) else 1000.0
+        return when {
+            mean < 45f -> "Photo bahut andheri hai. Roshni mein lo."
+            mean > 238f -> "Photo bahut safed/chamakdaar hai. Seedhi dhoop se hatke lo."
+            variance < 12.0 -> "Photo dhundhli lag rahi hai. Paas se, bina hilaye lo."
+            else -> null
+        }
+    }
+}
+
+@Composable
+fun rememberGallery(onPhoto: (File) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                val f = newPhotoFile(ctx)
+                ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                onPhoto(f)
+            } catch (e: Exception) {
+                AppLog.add("E", "Gallery: " + e)
+            }
+        }
+    }
+    return { launcher.launch("image/*") }
 }

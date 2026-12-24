@@ -93,7 +93,27 @@ class Speaker(ctx: Context) {
         }
     }
 
-    private suspend fun play(pcm: ByteArray, rate: Int) = withContext(Dispatchers.IO) {
+    /** Shuru mein halka fade-in, aakhir mein fade-out + thodi khaamoshi: click/pop nahi aayega. */
+    private fun polish(pcm: ByteArray, rate: Int): ByteArray {
+        val n = pcm.size / 2
+        val pad = (rate * 0.15).toInt()
+        val out = ByteArray((n + pad) * 2)
+        val ib = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val ob = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val fin = maxOf(1, (rate * 0.008).toInt())
+        val fout = maxOf(1, (rate * 0.06).toInt())
+        for (i in 0 until n) {
+            var g = 1.0
+            if (i < fin) g = i.toDouble() / fin
+            val rem = n - 1 - i
+            if (rem < fout) g = minOf(g, rem.toDouble() / fout)
+            ob.putShort(i * 2, (ib.getShort(i * 2) * g).toInt().toShort())
+        }
+        return out
+    }
+
+    private suspend fun play(raw: ByteArray, rate: Int) = withContext(Dispatchers.IO) {
+        val pcm = polish(raw, rate)
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()

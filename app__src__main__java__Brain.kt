@@ -17,7 +17,8 @@ class BrainException(msg: String) : Exception(msg)
 
 data class PlantInfo(
     val ok: Boolean, val hindi: String, val english: String, val scientific: String,
-    val confidence: String, val light: String, val note: String, val speech: String
+    val confidence: String, val light: String, val note: String, val speech: String,
+    val look: JSONObject? = null
 )
 data class Question(val q: String, val options: List<String>)
 data class DiagFinal(
@@ -72,7 +73,8 @@ SACHAI KE RULES (sabse zaroori):
 10. Khaad: sabse sasta aur asardar tareeka batao. Pehle ghar ki cheez, phir vermicompost ya neem khali, phir bazaar ki khaad (NPK, DAP, bone meal). Aaj ka bhaav tumhe nahi pata, isliye sirf bolo kya aam taur par sasta padta hai aur bada pack aksar prati kilo sasta hota hai. Sardi (Nov-Feb) mein zyada tar paudhe dheere chalte hain: khaad kam ya band. Rasayanik khaad hamesha bahut thodi, geeli mitti mein, sookhi mitti mein kabhi nahi.
     NPK = santulit, aam paudhon mein har 4-6 hafte. DAP = zyada phosphorus, jad aur phool-phal wale paudhon ke liye; sajawati patte wale paudhon ko kam chahiye. Bone meal = phosphorus, gulab aur phool wale paudhe. Nitrogen ki kami = purane patte poore peele. Iron ki kami = naye patte peele, nasein hari. Magnesium ki kami = purane patte beech se peele, nasein hari.
 11. Paudhe ka naam: ek Hindi (ya aam Bhartiya) naam Roman mein aur ek English naam. Zyada naam nahi.
-12. "speech" field hamesha Devanagari Hindi mein ho (English shabd jaise NPK ya neem oil ko Devanagari mein likho), chhota.
+12. Jawab chhota rakho: aam taur par 2-3 chhote vakya. Pehle jawab do, phir (zarurat ho to) sirf ek sawal. Agar user "aap batao" ya "jo theek lage" bole to sawal mat poochho, apni sabse achhi salah do aur batao kya maana. Agar user "ek line" ya "chhota" bole to sirf EK vakya.
+13. "speech" field hamesha Devanagari Hindi mein ho (English shabd jaise NPK ya neem oil ko Devanagari mein likho), chhota.
 """.trimIndent()
 
 class Brain(
@@ -80,6 +82,8 @@ class Brain(
     private val model: () -> String,
     private val routine: () -> String
 ) {
+    private val askCache = LinkedHashMap<String, Reply>()
+
     private fun today(): String = SimpleDateFormat("d MMMM yyyy", Locale.ENGLISH).format(Date())
 
     private fun mainModel(): String = model().trim().ifBlank { "gemini-3.8-flash" }
@@ -95,6 +99,7 @@ class Brain(
             sb.append("Paudha: ").append(plant.hindi).append(" (").append(plant.english).append(").\n")
             val kb = Kb.forPlant(plant)
             if (kb != null) sb.append(Kb.notes(kb)).append("\n")
+            Services.store.spaceOf(plant)?.let { sb.append("Jagah: ").append(it.name).append(" (").append(spaceExposure(it.kind)).append(").\n") }
             for (n in plant.notes.takeLast(3)) {
                 sb.append("Pehle is paudhe ke saath: samasya ").append(n.problem)
                     .append("; ilaaj ").append(n.remedy)
@@ -221,13 +226,18 @@ class Brain(
 
     private fun toInfo(o: JSONObject) = PlantInfo(
         o.optBoolean("ok", false), o.str("hindi"), o.str("english"), o.str("scientific"),
-        o.str("confidence"), o.str("light"), o.str("note"), o.str("speech")
+        o.str("confidence"), o.str("light"), o.str("note"), o.str("speech"), o.optJSONObject("look")
     )
 
     private val infoFormat =
         "Sirf JSON do: {\"ok\": true ya false, \"hindi\": \"\", \"english\": \"\", \"scientific\": \"\", " +
             "\"confidence\": \"high ya medium ya low\", \"light\": \"ek line mein roshni\", " +
-            "\"note\": \"chhoti baat ya khaali\", \"speech\": \"Devanagari mein naam aur roshni\"}. "
+            "\"note\": \"chhoti baat ya khaali\", \"speech\": \"Devanagari mein naam aur roshni\", " +
+            "\"look\": {\"structure\": \"branch|rosette|vine|arch|column|bulb|petiole\", " +
+            "\"leaf\": \"oval|lance|heart|round|sword|blade|serrated|split|paddle|compound\", \"leaf_hex\": \"#RRGGBB asli patte ka rang\", " +
+            "\"flower\": \"none|star|round|rose|pom|daisy|trumpet|cluster|spike|spathe|pinwheel\", \"flower_hex\": \"#RRGGBB\", " +
+            "\"fruit\": \"none|lemon|chilli|tomato\", \"fruit_hex\": \"#RRGGBB\", \"pot_hex\": \"#RRGGBB gamle ka rang agar photo mein dikhe, warna khaali\", " +
+            "\"extra\": \"bands|teeth|var|stripe|tall|short ya khaali\"}}. look mein wahi batao jo photo mein dikh raha hai (rang sahi rakho). "
 
     suspend fun identify(images: List<String>, hint: String = ""): PlantInfo = toInfo(
         call(
@@ -311,8 +321,18 @@ class Brain(
     ): Reply = withContext(Dispatchers.IO) {
         val k = key().trim()
         if (k.isEmpty()) throw BrainException("Pehle Settings mein free Gemini key daalo.")
+        val brief = Regex("ek line|one line|ek hi line|chhota|short|brief|एक लाइन|एक पंक्ति|संक्षेप", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val lenRule = if (brief) "sirf ek chhota vakya" else "2-3 chhote vakya"
+        val ck = if (history.isEmpty()) (plant?.id ?: "-") + "|" + question.trim().lowercase() + "|" + today() + "|" + brief else null
+        if (ck != null) {
+            val hit = askCache[ck]
+            if (hit != null) {
+                withContext(Dispatchers.Main) { onText(hit.text) }
+                return@withContext hit
+            }
+        }
         val task = context(plant, false) + "User ka sawal: " + question + "\n" +
-            "Format: pehle 3-4 chhote vakya Hinglish Roman mein, seedha kaam ki baat (agar karan pakka nahi to ek sawal poochho). " +
+            "Format: pehle " + lenRule + " Hinglish Roman mein, seedha kaam ki baat. Pehle jawab do; sawal tabhi jab bina uske salah galat ho sakti hai, aur sirf ek. " +
             "Phir nayi line mein sirf ||| likho. Uske baad wahi baat Devanagari Hindi mein bolne ke liye, chhoti. " +
             "JSON ya markdown mat likho."
         val body = buildBody(task, emptyList(), history, json = false, think = false)
@@ -345,7 +365,14 @@ class Brain(
                 }
                 val all = acc.toString()
                 val text = all.substringBefore("|||").trim()
-                if (text.isNotBlank()) return@withContext Reply(text, all.substringAfter("|||", "").trim())
+                if (text.isNotBlank()) {
+                    val reply = Reply(text, all.substringAfter("|||", "").trim())
+                    if (ck != null) {
+                        askCache[ck] = reply
+                        if (askCache.size > 40) askCache.remove(askCache.keys.first())
+                    }
+                    return@withContext reply
+                }
                 last = "Jawab nahi aaya. Phir try karo."
             } catch (e: BrainException) {
                 throw e
@@ -423,7 +450,7 @@ class Brain(
     suspend fun tts(text: String): Pair<ByteArray, Int> = withContext(Dispatchers.IO) {
         val k = key().trim()
         if (k.isEmpty()) throw BrainException("Key nahi hai.")
-        val prompt = "Say in a warm, friendly, natural Indian Hindi tone, like a helpful gardening expert and a good friend: " + text
+        val prompt = text
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put(
@@ -432,7 +459,7 @@ class Brain(
                     .put("responseModalities", JSONArray().put("AUDIO"))
                     .put(
                         "speechConfig",
-                        JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Kore")))
+                        JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", Services.settings.voiceName.ifBlank { "Kore" })))
                     )
             )
             .toString()

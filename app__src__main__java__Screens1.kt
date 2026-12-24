@@ -92,8 +92,9 @@ fun currentMonth(): Int = Calendar.getInstance().get(Calendar.MONTH) + 1
 
 fun PlantInfo.toPlant(): Plant {
     val kb = Kb.find(hindi) ?: Kb.find(english) ?: Kb.find(scientific)
-    return if (kb != null) plantFromKb(kb)
+    val p = if (kb != null) plantFromKb(kb)
     else Plant(UUID.randomUUID().toString(), hindi.ifBlank { "Paudha" }, english, light)
+    return p.copy(art = Art.build(p.id, kb, look).encode())
 }
 
 fun lightStyle(light: String): Pair<String, Color> {
@@ -254,6 +255,7 @@ fun FinalCard(f: DiagFinal, tag: String) {
 fun HomeScreen(nav: NavController) {
     val noKey = Services.settings.apiKey.isBlank()
     val plants = Services.store.plants
+    val spaces = Services.store.spaces
     Aurora {
         Column(
             Modifier
@@ -310,10 +312,42 @@ fun HomeScreen(nav: NavController) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatBox(plants.size.toString(), "Mere paudhe", PD.yellow, Modifier.weight(1f))
-                StatBox(Kb.plants.size.toString(), "Library", PD.cyan, Modifier.weight(1f))
+                StatBox(spaces.size.toString(), "Meri jagah", PD.cyan, Modifier.weight(1f))
                 StatBox(Protos.all.size.toString(), "Pakke ilaaj", PD.pink, Modifier.weight(1f))
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
+            Txt("Meri jagah", 18, serif = true, caps = true)
+            Spacer(Modifier.height(8.dp))
+            if (spaces.isEmpty()) {
+                Glass(Modifier.fillMaxWidth(), onClick = { nav.navigate("plants?space=manage") }, corner = 18.dp, fill = PD.green) {
+                    Txt("Jagah banao: Terrace, Porch, Veranda, Compound...", 14, FontWeight.Bold)
+                    Txt("Phir har paudhe ko uski jagah do aur jagah ke hisaab se dekho.", 12, FontWeight.Medium)
+                }
+            } else {
+                val cols = listOf(PD.cyan, PD.yellow, PD.pink, PD.purple, PD.green)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    spaces.forEachIndexed { i, sp ->
+                        NeoBox(
+                            fill = cols[i % cols.size], corner = 16.dp, shadow = 4.dp,
+                            pad = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            onClick = { nav.navigate("plants?space=" + sp.id) }
+                        ) {
+                            Txt(plants.count { it.space == sp.id }.toString(), 26, serif = true)
+                            Txt(sp.name, 11, FontWeight.Bold, caps = true)
+                        }
+                    }
+                    NeoBox(
+                        fill = Color.White, corner = 16.dp, shadow = 4.dp,
+                        pad = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        align = Alignment.CenterHorizontally,
+                        onClick = { nav.navigate("plants?space=manage") }
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Nayi jagah", tint = PD.ink)
+                        Txt("Jagah", 11, FontWeight.Bold, caps = true)
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
             Txt("Seedha batao kya dikha", 18, serif = true, caps = true)
             Txt("Turant jawab, net ke bina.", 12, color = PD.muted)
             Spacer(Modifier.height(10.dp))
@@ -382,6 +416,8 @@ fun ScanScreen(nav: NavController) {
     var nick by remember { mutableStateOf("") }
     var spot by remember { mutableStateOf("") }
     val shoot = rememberCamera { if (photos.size < 3) photos.add(it) }
+    val pick = rememberGallery { if (photos.size < 3) photos.add(it) }
+    var space by remember { mutableStateOf("") }
     DisposableEffect(Unit) { onDispose { photos.forEach { it.delete() } } }
     val labels = listOf("Patti ki saaf close-up", "Poora paudha", "Phool (agar hai)")
 
@@ -421,10 +457,14 @@ fun ScanScreen(nav: NavController) {
                 if (s.v.ok && s.v.hindi.isNotBlank()) {
                     PdField(nick, { nick = it }, "Nickname (optional), jaise: Chhat wali Tulsi", Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
-                    PdField(spot, { spot = it }, "Jagah (optional), jaise: chhat, left", Modifier.fillMaxWidth())
+                    PdField(spot, { spot = it }, "Kona (optional), jaise: left, gate ke paas", Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(12.dp))
+                    Txt("Jagah", 11, FontWeight.Bold, PD.muted, caps = true)
+                    Spacer(Modifier.height(6.dp))
+                    SpaceAssign(space) { space = it }
                     Spacer(Modifier.height(12.dp))
                     GlowButton("Mere paudhon mein save karo", Modifier.fillMaxWidth(), Icons.Filled.Add) {
-                        val p = s.v.toPlant().copy(nick = nick.trim(), spot = spot.trim())
+                        val p = s.v.toPlant().copy(nick = nick.trim(), spot = spot.trim(), space = space)
                         Services.store.add(p)
                         nav.navigate("plant/" + p.id) { popUpTo("home") }
                     }
@@ -453,10 +493,13 @@ fun ScanScreen(nav: NavController) {
                 }
                 if (photos.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { photos.forEach { Thumb(it) } }
+                    photos.forEach { PhotoWarn(it) }
                     Spacer(Modifier.height(16.dp))
                 }
                 if (photos.size < 3) {
                     GlowButton("Photo lo", Modifier.fillMaxWidth(), Icons.Filled.CameraAlt) { shoot() }
+                    Spacer(Modifier.height(8.dp))
+                    SoftButton("Gallery se lo", Modifier.fillMaxWidth()) { pick() }
                     Spacer(Modifier.height(12.dp))
                 }
                 if (photos.size >= 2) {
@@ -466,224 +509,6 @@ fun ScanScreen(nav: NavController) {
                 if (photos.isNotEmpty()) {
                     SoftButton("Photos hatao", Modifier.fillMaxWidth()) { photos.forEach { it.delete() }; photos.clear() }
                 }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-// ---------- plants ----------
-
-@Composable
-fun PlantsScreen(nav: NavController) {
-    val scope = rememberCoroutineScope()
-    val plants = Services.store.plants
-    var adding by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var st by remember { mutableStateOf<Op<PlantInfo>>(Op.Idle) }
-
-    fun find() {
-        val n = name.trim()
-        if (n.isBlank()) return
-        val kb = Kb.find(n)
-        if (kb != null) {
-            st = Op.Done(PlantInfo(true, kb.hindi, kb.english, "", "high", kb.light, "", ""))
-            return
-        }
-        scope.launch {
-            st = Op.Loading
-            st = runOp { Services.brain.addByName(n) }
-        }
-    }
-
-    Page("Mere paudhe (" + plants.size + ")", { nav.popBackStack() }) {
-        if (!adding) {
-            GlowButton("Naya paudha jodo", Modifier.fillMaxWidth(), Icons.Filled.Add) { adding = true }
-        } else {
-            Glass(Modifier.fillMaxWidth(), fill = PD.cyan) {
-                Txt("Paudhe ka naam likho", 18, serif = true, caps = true)
-                Spacer(Modifier.height(10.dp))
-                PdField(name, { name = it; st = Op.Idle }, "Jaise: Mogra, Money plant", Modifier.fillMaxWidth(), onSend = { find() })
-                Spacer(Modifier.height(12.dp))
-                when (val s = st) {
-                    is Op.Loading -> Thinking("Dhoondh raha hoon")
-                    is Op.Done -> {
-                        InfoCard(s.v)
-                        Spacer(Modifier.height(12.dp))
-                        if (s.v.ok && s.v.hindi.isNotBlank()) {
-                            GlowButton("Save karo", Modifier.fillMaxWidth(), Icons.Filled.Add) {
-                                Services.store.add(s.v.toPlant())
-                                adding = false; name = ""; st = Op.Idle
-                            }
-                        }
-                    }
-                    is Op.Fail -> Txt(s.msg, 14, FontWeight.Bold, PD.danger)
-                    else -> {}
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlowButton("Dhundho", icon = Icons.Filled.Search) { find() }
-                    SoftButton("Band karo") { adding = false; name = ""; st = Op.Idle }
-                }
-            }
-        }
-        if (plants.size > 6) {
-            Spacer(Modifier.height(14.dp))
-            PdField(query, { query = it }, "Paudha dhundho...", Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.height(8.dp))
-        if (plants.isEmpty()) {
-            Spacer(Modifier.height(24.dp))
-            Txt("Abhi koi paudha nahi. Scan karo ya naam se jodo.", 15, color = PD.muted)
-        }
-        val shown = plants.filter {
-            query.isBlank() || it.hindi.contains(query, true) || it.english.contains(query, true) ||
-                it.nick.contains(query, true) || it.spot.contains(query, true)
-        }
-        shown.forEachIndexed { i, p ->
-            Spacer(Modifier.height(10.dp))
-            val style = lightStyle(p.light)
-            Glass(Modifier.fillMaxWidth(), onClick = { nav.navigate("plant/" + p.id) }, corner = 22.dp, fill = style.second) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    NeoBox(fill = Color.White, corner = 8.dp, shadow = 2.dp, border = 2.dp, pad = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Txt((i + 1).toString().padStart(2, '0'), 12, FontWeight.Bold)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (p.notes.any { it.open }) {
-                        Tag("Samasya", PD.red)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Tag(style.first, Color.White)
-                }
-                Spacer(Modifier.height(10.dp))
-                Txt(p.label(), 24, serif = true, caps = true)
-                Txt(p.english + (if (p.nick.isNotBlank()) " | " + p.hindi else ""), 13, FontWeight.Medium)
-                if (p.spot.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Tag(p.spot, Color.White)
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-fun PlantDetailScreen(nav: NavController, id: String) {
-    val ctx = LocalContext.current
-    val plant = Services.store.get(id)
-    if (plant == null) {
-        LaunchedEffect(Unit) { nav.popBackStack() }
-        return
-    }
-    val month = remember { currentMonth() }
-    val kb = remember(plant.hindi, plant.english) { Kb.forPlant(plant) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var nick by remember(plant.id) { mutableStateOf(plant.nick) }
-    var spot by remember(plant.id) { mutableStateOf(plant.spot) }
-    val openNote = plant.notes.lastOrNull { it.open }
-    val style = lightStyle(plant.light)
-
-    Page(plant.label(), { nav.popBackStack() }) {
-        Glass(Modifier.fillMaxWidth(), corner = 28.dp, fill = style.second) {
-            Row {
-                Tag(style.first, Color.White)
-                if (plant.spot.isNotBlank()) {
-                    Spacer(Modifier.width(6.dp))
-                    Tag(plant.spot, Color.White)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Txt(plant.label(), 34, serif = true, caps = true)
-            Txt(plant.english + (if (plant.nick.isNotBlank()) " | " + plant.hindi else ""), 14, FontWeight.Medium)
-        }
-        Spacer(Modifier.height(14.dp))
-        Glass(Modifier.fillMaxWidth(), corner = 22.dp) {
-            InfoRow(Icons.Filled.WbSunny, PD.yellow, "Roshni", plant.light)
-            if (kb != null) {
-                Spacer(Modifier.height(14.dp))
-                InfoRow(Icons.Filled.WaterDrop, PD.cyan, "Paani", kb.water)
-            }
-            Spacer(Modifier.height(14.dp))
-            InfoRow(Icons.Filled.Grass, PD.green, "Khaad (abhi)", Kb.fert(kb, month))
-            if (kb != null) {
-                Spacer(Modifier.height(14.dp))
-                InfoRow(Icons.Filled.Info, PD.purple, "Dhyan do", kb.watch)
-            }
-        }
-        if (kb == null) {
-            Spacer(Modifier.height(8.dp))
-            Txt("Is paudhe ki poori detail library mein nahi. Poochho se kuch bhi pooch sakte ho.", 12, color = PD.muted)
-        }
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlowButton("Doctor", Modifier.weight(1f), Icons.Filled.LocalHospital, fill = PD.yellow) { nav.navigate("doctor?plantId=" + plant.id) }
-            GlowButton("Poochho", Modifier.weight(1f), Icons.Filled.Mic, fill = PD.pink) { nav.navigate("ask?plantId=" + plant.id) }
-        }
-
-        if (openNote != null) {
-            Spacer(Modifier.height(16.dp))
-            val days = ((System.currentTimeMillis() - openNote.savedAt) / 86_400_000L).toInt()
-            Glass(Modifier.fillMaxWidth(), corner = 22.dp, fill = PD.red) {
-                Tag("Chal rahi samasya, " + days + " din se", Color.White)
-                Spacer(Modifier.height(8.dp))
-                Txt(openNote.problem, 18, serif = true)
-                Spacer(Modifier.height(4.dp))
-                Txt(openNote.remedy, 13, FontWeight.Medium)
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlowButton("Phir dikhao", icon = Icons.Filled.CameraAlt, fill = Color.White) {
-                        nav.navigate("doctor?plantId=" + plant.id + "&followup=true")
-                    }
-                    SoftButton("Theek ho gaya") {
-                        Services.store.update(
-                            plant.copy(notes = plant.notes.map {
-                                if (it.savedAt == openNote.savedAt) it.copy(open = false, outcome = "better") else it
-                            })
-                        )
-                        cancelFollowUp(ctx, plant.id)
-                    }
-                }
-            }
-        }
-
-        val past = plant.notes.filter { !it.open }.takeLast(3).reversed()
-        if (past.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Txt("Pehle ki samasya", 13, FontWeight.Bold, PD.muted, caps = true)
-            past.forEach {
-                Spacer(Modifier.height(6.dp))
-                Txt("- " + it.problem + (if (it.outcome.isNotBlank()) " (" + it.outcome + ")" else ""), 14)
-            }
-        }
-
-        Spacer(Modifier.height(18.dp))
-        if (!editing) {
-            SoftButton("Nickname aur jagah badlo", Modifier.fillMaxWidth()) { editing = true }
-        } else {
-            Glass(Modifier.fillMaxWidth(), corner = 20.dp, fill = PD.cyan) {
-                Txt("Kaun si " + plant.hindi + "?", 15, FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                PdField(nick, { nick = it }, "Nickname, jaise: Chhat wali Tulsi", Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                PdField(spot, { spot = it }, "Jagah, jaise: chhat, left", Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
-                GlowButton("Save", Modifier.fillMaxWidth()) {
-                    Services.store.update(plant.copy(nick = nick.trim(), spot = spot.trim()))
-                    editing = false
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (!confirmDelete) {
-            SoftButton("Paudha hatao", Modifier.fillMaxWidth()) { confirmDelete = true }
-        } else {
-            GlowButton("Pakka hatana hai?", Modifier.fillMaxWidth(), Icons.Filled.Delete, fill = PD.red) {
-                cancelFollowUp(ctx, plant.id)
-                Services.store.remove(plant.id)
-                nav.popBackStack()
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -812,6 +637,12 @@ fun SettingsScreen(nav: NavController) {
                 )
             }
             Spacer(Modifier.height(10.dp))
+            Txt("Awaaz chuno", 11, FontWeight.Bold, caps = true)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon").forEach { v -> Pill(v, s.voiceName == v) { s.voiceName = v; s.save() } }
+            }
+            Spacer(Modifier.height(8.dp))
             SoftButton("Awaaz test") { Services.speaker.speak("नमस्ते, मैं प्लांट डॉक्टर हूँ। बताइए, कौन सा पौधा देखना है?") }
         }
         Spacer(Modifier.height(14.dp))
