@@ -17,7 +17,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -142,7 +145,53 @@ class PlantStore(private val ctx: Context) {
     fun get(id: String?): Plant? = if (id == null) null else plants.firstOrNull { it.id == id }
     fun add(p: Plant) { plants = plants + p; save() }
     fun update(p: Plant) { plants = plants.map { if (it.id == p.id) p else it }; save() }
-    fun remove(id: String) { plants = plants.filter { it.id != id }; save() }
+    var lastRemoved by mutableStateOf<Plant?>(null)
+        private set
+    var trash by mutableStateOf(loadTrash())
+        private set
+
+    fun remove(id: String) {
+        val p = get(id)
+        plants = plants.filter { it.id != id }
+        save()
+        if (p != null) {
+            lastRemoved = p
+            trash = (trash.filter { it.id != p.id } + p).takeLast(20)
+            saveTrash()
+        }
+    }
+
+    fun undoRemove() {
+        val p = lastRemoved ?: return
+        restore(p.id)
+        lastRemoved = null
+    }
+
+    fun clearUndo() { lastRemoved = null }
+
+    fun restore(id: String) {
+        val p = trash.firstOrNull { it.id == id } ?: return
+        plants = plants.filter { it.id != p.id } + p
+        trash = trash.filter { it.id != p.id }
+        save()
+        saveTrash()
+    }
+
+    private fun saveTrash() {
+        val a = JSONArray()
+        trash.forEach { a.put(it.toJson()) }
+        sp.edit().putString("trash", a.toString()).apply()
+    }
+
+    private fun loadTrash(): List<Plant> {
+        val s = sp.getString("trash", null) ?: return emptyList()
+        return try {
+            val a = JSONArray(s)
+            (0 until a.length()).map { a.getJSONObject(it).toPlant() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     fun spaceOf(p: Plant): Space? = spaces.firstOrNull { it.id == p.space }
 
@@ -239,8 +288,10 @@ class AppSettings(ctx: Context) {
     var ttsModel by mutableStateOf(sp.getString("tts", "gemini-3.8-flash-tts") ?: "gemini-3.8-flash-tts")
     var routine by mutableStateOf(sp.getString("routine", DEFAULT_ROUTINE) ?: DEFAULT_ROUTINE)
     var voiceOn by mutableStateOf(sp.getBoolean("voice", true))
-    var premiumVoice by mutableStateOf(sp.getBoolean("premium", true))
+    var premiumVoice by mutableStateOf(sp.getBoolean("premium2", false))
     var onboarded by mutableStateOf(sp.getBoolean("onboarded", false))
+    var lang by mutableStateOf(sp.getString("lang", "Hinglish") ?: "Hinglish")
+    var city by mutableStateOf(sp.getString("city", "") ?: "")
     var voiceName by mutableStateOf(sp.getString("voicename", "Kore") ?: "Kore")
     fun save() {
         sp.edit()
@@ -251,7 +302,9 @@ class AppSettings(ctx: Context) {
             .putString("tts", ttsModel.trim().ifBlank { "gemini-3.8-flash-tts" })
             .putString("routine", routine.trim().ifBlank { DEFAULT_ROUTINE })
             .putBoolean("voice", voiceOn)
-            .putBoolean("premium", premiumVoice)
+            .putBoolean("premium2", premiumVoice)
+            .putString("lang", lang)
+            .putString("city", city.trim())
             .putBoolean("onboarded", onboarded)
             .putString("voicename", voiceName)
             .apply()
@@ -263,6 +316,7 @@ object Services {
     lateinit var settings: AppSettings
     lateinit var brain: Brain
     lateinit var speaker: Speaker
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var ready = false
 
     fun init(ctx: Context) {
@@ -271,6 +325,8 @@ object Services {
         AppLog.init(c)
         File(c.cacheDir, "photos").deleteRecursively()
         settings = AppSettings(c)
+        Learned.init(c)
+        Weather.init(c)
         store = PlantStore(c)
         brain = Brain({ settings.apiKey }, { settings.model }, { settings.routine })
         speaker = Speaker(c)
@@ -285,6 +341,7 @@ object Services {
                 // sirf connection garam karne ke liye
             }
         }.start()
+        appScope.launch { Weather.refresh() }
         ready = true
     }
 }
@@ -314,22 +371,26 @@ object ImageUtil {
         return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
     }
 
-    fun jpegBytes(file: File): ByteArray {
-        val bmp = loadScaled(file, 1024) ?: return ByteArray(0)
+    fun jpegBytes(file: File, maxSide: Int = 1024, q: Int = 80): ByteArray {
+        val bmp = loadScaled(file, maxSide) ?: return ByteArray(0)
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
         return out.toByteArray()
     }
 
-    fun b64(file: File): String {
-        val b = jpegBytes(file)
+    fun b64(file: File, maxSide: Int = 1024, q: Int = 80): String {
+        val b = jpegBytes(file, maxSide, q)
         return if (b.isEmpty()) "" else Base64.encodeToString(b, Base64.NO_WRAP)
     }
 }
 
 /** Photos ek saath (parallel) chhoti karke encode hoti hain. */
-suspend fun encodePhotos(files: List<File>): List<String> = coroutineScope {
-    files.map { f -> async(Dispatchers.Default) { ImageUtil.b64(f) } }.awaitAll().filter { it.isNotEmpty() }
+suspend fun encodePhotos(files: List<File>, maxSide: Int = 1024, q: Int = 80): List<String> = coroutineScope {
+    files.map { f -> async(Dispatchers.Default) { ImageUtil.b64(f, maxSide, q) } }.awaitAll().filter { it.isNotEmpty() }
+}
+
+suspend fun encodeBytes(files: List<File>, maxSide: Int, q: Int): List<ByteArray> = coroutineScope {
+    files.map { f -> async(Dispatchers.Default) { ImageUtil.jpegBytes(f, maxSide, q) } }.awaitAll().filter { it.isNotEmpty() }
 }
 
 fun newPhotoFile(ctx: Context): File {

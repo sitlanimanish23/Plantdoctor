@@ -78,7 +78,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import android.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -310,6 +312,9 @@ fun HomeScreen(nav: NavController) {
 
             ScanHero { nav.navigate("scan") }
             Spacer(Modifier.height(12.dp))
+            GlowButton("Likh kar jodo", Modifier.fillMaxWidth(), Icons.Filled.Add, fill = PD.yellow) { nav.navigate("plants?space=add") }
+            Spacer(Modifier.height(12.dp))
+            WeatherChip(nav)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatBox(plants.size.toString(), "Mere paudhe", PD.yellow, Modifier.weight(1f))
                 StatBox(spaces.size.toString(), "Meri jagah", PD.cyan, Modifier.weight(1f))
@@ -364,6 +369,35 @@ fun HomeScreen(nav: NavController) {
     }
 }
 
+@Composable
+fun WeatherChip(nav: NavController) {
+    val w = Weather.info
+    LaunchedEffect(Services.settings.city) { Weather.refresh() }
+    if (w == null) {
+        if (Services.settings.city.isBlank()) {
+            Glass(Modifier.fillMaxWidth(), onClick = { nav.navigate("settings") }, corner = 16.dp, fill = PD.cyan) {
+                Txt("Mausam ki salah ke liye Settings mein apna shehar likho.", 12, FontWeight.Bold)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        return
+    }
+    Glass(Modifier.fillMaxWidth(), corner = 18.dp, fill = PD.cyan) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Txt(w.temp.toInt().toString() + "°", 30, serif = true)
+                Txt(w.city, 11, FontWeight.Bold, caps = true)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Txt(Weather.advice(w), 13, FontWeight.Bold)
+                Txt("Max " + w.tmax.toInt() + "°  Min " + w.tmin.toInt() + "°  Baarish " + w.rain.toInt() + " mm", 11, color = PD.muted)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+}
+
 // ---------- scan ----------
 
 @Composable
@@ -413,6 +447,9 @@ fun ScanScreen(nav: NavController) {
     val scope = rememberCoroutineScope()
     val photos = remember { mutableStateListOf<File>() }
     var state by remember { mutableStateOf<Op<PlantInfo>>(Op.Idle) }
+    var refining by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Photo bhej raha hoon") }
+    var savedId by remember { mutableStateOf<String?>(null) }
     var nick by remember { mutableStateOf("") }
     var spot by remember { mutableStateOf("") }
     val shoot = rememberCamera { if (photos.size < 3) photos.add(it) }
@@ -425,34 +462,76 @@ fun ScanScreen(nav: NavController) {
         val files = photos.toList()
         scope.launch {
             state = Op.Loading
-            val r = runOp {
-                coroutineScope {
-                    val ai = async { Services.brain.identify(encodePhotos(files)) }
-                    val pnKey = Services.settings.plantnetKey
-                    val pn = async {
-                        if (pnKey.isBlank()) emptyList<PnResult>()
-                        else try {
-                            PlantNet.identify(pnKey, files)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            AppLog.add("W", "PlantNet: " + (e.message ?: e.toString()))
-                            emptyList<PnResult>()
+            status = "Photo taiyaar kar raha hoon"
+            val ticker = launch {
+                delay(1200); status = "AI paudha dekh raha hai"
+                delay(3500); status = "Network dheere hai, thoda aur"
+            }
+            val jpgs = encodeBytes(files, 768, 70)
+            val enc = jpgs.map { Base64.encodeToString(it, Base64.NO_WRAP) }
+            val quick = runOp { Services.brain.identifyQuick(enc) }
+            ticker.cancel()
+            state = quick
+            if (quick is Op.Done && quick.v.ok) {
+                val q = quick.v
+                refining = true
+                val kb0 = Kb.find(q.hindi) ?: Kb.find(q.english) ?: Kb.find(q.scientific)
+                if (Services.settings.voiceOn && Services.settings.lang != "English") {
+                    val dev = kb0?.keys?.firstOrNull { k -> k.any { ch -> ch in '\u0900'..'\u097F' } }
+                    if (dev != null) Services.speaker.speak("यह " + dev + " है।")
+                }
+                Services.appScope.launch {
+                    val refined = runOp {
+                        coroutineScope {
+                            val det = async { Services.brain.identifyDetail(enc, q, kb0 == null) }
+                            val pnKey = Services.settings.plantnetKey
+                            val pn = async {
+                                if (pnKey.isBlank()) emptyList<PnResult>()
+                                else try {
+                                    PlantNet.identify(pnKey, jpgs)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    AppLog.add("W", "PlantNet: " + (e.message ?: e.toString()))
+                                    emptyList<PnResult>()
+                                }
+                            }
+                            reconcile(det.await(), pn.await())
                         }
                     }
-                    reconcile(ai.await(), pn.await())
+                    if (refined is Op.Done) {
+                        val v = refined.v
+                        if (kb0 == null) v.toKb()?.let { Learned.save(it, v.look) }
+                        state = Op.Done(v)
+                        val id = savedId
+                        if (id != null) {
+                            val pl = Services.store.get(id)
+                            if (pl != null) {
+                                val kb2 = Kb.find(v.hindi) ?: Kb.find(v.english) ?: Kb.forPlant(pl)
+                                Services.store.update(
+                                    pl.copy(
+                                        light = if (pl.light.isBlank()) (kb2?.light ?: v.light) else pl.light,
+                                        art = Art.build(pl.id, kb2, v.look).encode()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    refining = false
                 }
             }
-            state = r
-            if (r is Op.Done && Services.settings.voiceOn) Services.speaker.speak(r.v.speech)
         }
     }
 
     Page("Paudha pehchano", { nav.popBackStack() }) {
         when (val s = state) {
-            is Op.Loading -> Thinking("Pehchaan raha hoon")
+            is Op.Loading -> Thinking(status)
             is Op.Done -> {
                 Appear { InfoCard(s.v) }
+                if (refining) {
+                    Spacer(Modifier.height(8.dp))
+                    Tag("Aur behtar kar raha hoon...", PD.yellow)
+                }
                 Spacer(Modifier.height(16.dp))
                 if (s.v.ok && s.v.hindi.isNotBlank()) {
                     PdField(nick, { nick = it }, "Nickname (optional), jaise: Chhat wali Tulsi", Modifier.fillMaxWidth())
@@ -466,6 +545,7 @@ fun ScanScreen(nav: NavController) {
                     GlowButton("Mere paudhon mein save karo", Modifier.fillMaxWidth(), Icons.Filled.Add) {
                         val p = s.v.toPlant().copy(nick = nick.trim(), spot = spot.trim(), space = space)
                         Services.store.add(p)
+                        savedId = p.id
                         nav.navigate("plant/" + p.id) { popUpTo("home") }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -502,11 +582,9 @@ fun ScanScreen(nav: NavController) {
                     SoftButton("Gallery se lo", Modifier.fillMaxWidth()) { pick() }
                     Spacer(Modifier.height(12.dp))
                 }
-                if (photos.size >= 2) {
+                if (photos.isNotEmpty()) {
                     GlowButton("Pehchano", Modifier.fillMaxWidth(), Icons.Filled.Search, fill = PD.cyan) { identify() }
                     Spacer(Modifier.height(12.dp))
-                }
-                if (photos.isNotEmpty()) {
                     SoftButton("Photos hatao", Modifier.fillMaxWidth()) { photos.forEach { it.delete() }; photos.clear() }
                 }
             }
@@ -526,6 +604,7 @@ fun SettingsScreen(nav: NavController) {
     var pnKey by remember { mutableStateOf(s.plantnetKey) }
     var model by remember { mutableStateOf(s.model) }
     var routine by remember { mutableStateOf(s.routine) }
+    var city by remember { mutableStateOf(s.city) }
     var show by remember { mutableStateOf(false) }
     var test by remember { mutableStateOf<Op<Boolean>>(Op.Idle) }
     var backupMsg by remember { mutableStateOf("") }
@@ -628,7 +707,7 @@ fun SettingsScreen(nav: NavController) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("Premium AI awaaz", 15, FontWeight.Bold)
-                    Txt("Gemini ki natural Hindi awaaz. Fail ho to phone ki awaaz.", 11, FontWeight.Medium)
+                    Txt("Zyada natural, par 5-10 second der se bolti hai. Band rakhoge to phone ki awaaz turant bolegi.", 11, FontWeight.Medium)
                 }
                 Switch(
                     checked = s.premiumVoice,
@@ -646,6 +725,45 @@ fun SettingsScreen(nav: NavController) {
             SoftButton("Awaaz test") { Services.speaker.speak("नमस्ते, मैं प्लांट डॉक्टर हूँ। बताइए, कौन सा पौधा देखना है?") }
         }
         Spacer(Modifier.height(14.dp))
+        Glass(Modifier.fillMaxWidth(), corner = 22.dp, fill = PD.yellow) {
+            Txt("Bhasha aur shehar", 16, serif = true, caps = true)
+            Spacer(Modifier.height(6.dp))
+            Txt("AI ka jawab kis bhasha mein?", 12, FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Hinglish", "English", "Hindi").forEach { l -> Pill(l, s.lang == l) { s.lang = l; s.save() } }
+            }
+            Spacer(Modifier.height(12.dp))
+            Txt("Shehar (mausam ke liye)", 12, FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            PdField(city, { city = it }, "Jaise: Lucknow", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            SoftButton("Save + mausam dekho") {
+                s.city = city.trim()
+                s.save()
+                scope.launch { Weather.refresh(true) }
+            }
+            val wi = Weather.info
+            if (wi != null) {
+                Spacer(Modifier.height(8.dp))
+                Txt(wi.city + ": " + wi.temp.toInt() + "° | " + Weather.advice(wi), 12, FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        val trash = Services.store.trash
+        if (trash.isNotEmpty()) {
+            Glass(Modifier.fillMaxWidth(), corner = 22.dp, fill = PD.pink) {
+                Txt("Kachra (hatae hue paudhe)", 16, serif = true, caps = true)
+                trash.reversed().take(8).forEach { tp ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Txt(tp.label(), 14, FontWeight.Medium, modifier = Modifier.weight(1f))
+                        SoftButton("Wapas lao") { Services.store.restore(tp.id) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         Glass(Modifier.fillMaxWidth(), corner = 22.dp, fill = PD.cyan) {
             Txt("Backup", 16, serif = true, caps = true)
             Spacer(Modifier.height(4.dp))

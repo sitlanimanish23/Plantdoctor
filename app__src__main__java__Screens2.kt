@@ -405,16 +405,19 @@ fun AskScreen(nav: NavController, plantId: String?, autostart: Boolean) {
         msgs.add(ChatMsg(false, ""))
         val idx = msgs.size - 1
         busy = true
+        var spoken = false
         scope.launch {
             val r = runOp {
-                Services.brain.askStream(text, plant, hist) { shown ->
-                    if (idx < msgs.size) msgs[idx] = ChatMsg(false, shown)
-                }
+                Services.brain.askStream(
+                    text, plant, hist,
+                    { shown -> if (idx < msgs.size) msgs[idx] = ChatMsg(false, shown) },
+                    { sp -> if (Services.settings.voiceOn) { spoken = true; Services.speaker.speak(sp) } }
+                )
             }
             busy = false
             if (r is Op.Done) {
                 msgs[idx] = ChatMsg(false, r.v.text)
-                if (Services.settings.voiceOn) Services.speaker.speak(r.v.speech.ifBlank { r.v.text })
+                if (!spoken && Services.settings.voiceOn) Services.speaker.speak(r.v.speech.ifBlank { r.v.text })
             } else if (r is Op.Fail) {
                 if (idx < msgs.size) msgs.removeAt(idx)
                 err = r.msg

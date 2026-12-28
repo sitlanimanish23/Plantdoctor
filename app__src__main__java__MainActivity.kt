@@ -24,6 +24,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -118,7 +121,7 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     LaunchedEffect(Unit) {
-        delay(1500)
+        delay(800)
         splash = false
     }
     LaunchedEffect(onboarded) {
@@ -181,6 +184,25 @@ fun PlantApp(startPlant: String?, consumed: () -> Unit) {
                 composable("plant/{id}") { e -> PlantDetailScreen(nav, e.arguments?.getString("id") ?: "") }
                 composable("settings") { SettingsScreen(nav) }
                 composable("appdoctor") { AppDoctorScreen(nav) }
+            }
+        }
+        val removed = Services.store.lastRemoved
+        LaunchedEffect(removed?.id) {
+            if (removed != null) {
+                delay(8000)
+                if (Services.store.lastRemoved?.id == removed.id) Services.store.clearUndo()
+            }
+        }
+        AnimatedVisibility(removed != null, modifier = Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+            NeoBox(
+                Modifier.navigationBarsPadding().padding(16.dp), fill = PD.yellow, corner = 18.dp, shadow = 4.dp,
+                pad = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Txt((removed?.label() ?: "") + " hata diya", 14, FontWeight.Bold, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.size(10.dp))
+                    SoftButton("Wapas lao") { Services.store.undoRemove() }
+                }
             }
         }
         AnimatedVisibility(splash, exit = fadeOut(tween(450))) { SplashScreen() }

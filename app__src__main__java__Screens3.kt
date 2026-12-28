@@ -60,6 +60,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
 
 fun inSpace(p: Plant, sel: String?, spaces: List<Space>): Boolean = when (sel) {
     null -> true
@@ -174,7 +180,7 @@ fun PlantCard(p: Plant, num: Int, modifier: Modifier, onClick: () -> Unit) {
                     Txt(num.toString().padStart(2, '0'), 11, FontWeight.Bold)
                 }
                 Spacer(Modifier.weight(1f))
-                if (p.notes.any { it.open }) Tag("Samasya", PD.red)
+                if (p.light.isBlank()) Tag("Details aa rahi hain", PD.yellow) else if (p.notes.any { it.open }) Tag("Samasya", PD.red)
             }
         }
         Box(Modifier.fillMaxWidth().height(3.dp).background(Color.Black))
@@ -219,31 +225,126 @@ fun PlantPicker(selected: String?, onPick: (String?) -> Unit) {
 }
 
 @Composable
+fun QuickAddCard(defaultSpace: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var bulk by remember { mutableStateOf(false) }
+    var space by remember { mutableStateOf(defaultSpace) }
+    var msg by remember { mutableStateOf("") }
+    val mic = remember { MicController(ctx) }
+    DisposableEffect(Unit) { onDispose { mic.stop() } }
+
+    fun startDict() {
+        msg = ""
+        mic.start(
+            done = { t ->
+                text = t
+                if (Regex("\\d|,|\\baur\\b|और").containsMatchIn(t)) bulk = true
+            },
+            fail = { msg = it }
+        )
+    }
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { startDict() } else { msg = "Mic ki permission do." }
+    }
+    fun tapMic() {
+        if (mic.listening) { mic.stop(); return }
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startDict()
+        else perm.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    fun addTyped() {
+        val name = text.trim()
+        if (name.isBlank()) return
+        val ids = Adder.addPending(name, 1, space)
+        Adder.fillOne(ids, name)
+        msg = "\"" + name + "\" jud gaya. Details peeche se aa rahi hain."
+        text = ""
+    }
+
+    fun addBulk() {
+        val (kind, rest) = Bulk.extractSpace(text)
+        val sp = if (kind != null) Adder.spaceIdFor(kind) else space
+        val items = Bulk.parse(rest)
+        if (items.isEmpty()) { msg = "Samajh nahi aaya. Aise likho: 5 tulsi, 3 gulab, 2 money plant"; return }
+        var total = 0
+        val pending = LinkedHashMap<String, MutableList<String>>()
+        for ((q, name) in items) {
+            val kb = Kb.find(name)
+            if (kb != null) Adder.addKnown(kb, q, sp) else pending.getOrPut(name) { ArrayList() }.addAll(Adder.addPending(name, q, sp))
+            total += q
+        }
+        if (pending.isNotEmpty()) Adder.fillMany(pending)
+        msg = total.toString() + " paudhe jud gaye" + (if (pending.isNotEmpty()) ". " + pending.size + " naam AI se pehchan raha hoon." else ".")
+        text = ""
+    }
+
+    val sugg = if (bulk) emptyList() else Kb.search(text, 6)
+    Glass(Modifier.fillMaxWidth(), corner = 22.dp, fill = PD.cyan) {
+        Txt("Likh kar jodo", 20, serif = true, caps = true)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Ek paudha", !bulk) { bulk = false }
+            Pill("Bahut saare", bulk) { bulk = true }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PdField(
+                text, { text = it; msg = "" },
+                if (bulk) "Jaise: Terrace par 5 tulsi, 3 gulab, 2 money plant" else "Naam likho ya bolo: tul...",
+                Modifier.weight(1f), singleLine = !bulk,
+                onSend = { if (bulk) addBulk() else addTyped() }
+            )
+            Spacer(Modifier.width(10.dp))
+            MicOrb(mic.listening, 46.dp) { tapMic() }
+        }
+        if (mic.listening) {
+            Spacer(Modifier.height(6.dp))
+            Txt(if (mic.partial.isBlank()) "Sun raha hoon..." else mic.partial, 13, FontWeight.Bold)
+        }
+        if (!bulk && sugg.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                sugg.forEach { kb ->
+                    Pill(kb.hindi + "  |  " + kb.english, false) {
+                        Adder.addKnown(kb, 1, space)
+                        msg = kb.hindi + " jud gaya."
+                        text = ""
+                    }
+                }
+            }
+        }
+        if (!bulk && text.trim().length >= 2) {
+            Spacer(Modifier.height(10.dp))
+            SoftButton("\"" + text.trim() + "\" hi jodo (AI details lega)", Modifier.fillMaxWidth()) { addTyped() }
+        }
+        Spacer(Modifier.height(12.dp))
+        Txt("Jagah", 11, FontWeight.Bold, caps = true)
+        Spacer(Modifier.height(6.dp))
+        SpaceAssign(space) { space = it }
+        if (bulk) {
+            Spacer(Modifier.height(12.dp))
+            GlowButton("Sab jodo", Modifier.fillMaxWidth(), Icons.Filled.Add, fill = Color.White) { addBulk() }
+            Spacer(Modifier.height(6.dp))
+            Txt("Tip: jagah ka naam bhi likh/bol sakte ho. Jaise: \"Terrace par 5 tulsi aur 3 gulab\".", 11, FontWeight.Medium)
+        }
+        if (msg.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Txt(msg, 13, FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        SoftButton("Band karo", Modifier.fillMaxWidth()) { onClose() }
+    }
+}
+
+@Composable
 fun PlantsScreen(nav: NavController, startSpace: String?) {
-    val scope = rememberCoroutineScope()
     val plants = Services.store.plants
     val spaces = Services.store.spaces
-    var sel by remember { mutableStateOf(if (startSpace == "manage") null else startSpace) }
+    var sel by remember { mutableStateOf(if (startSpace == "manage" || startSpace == "add") null else startSpace) }
     var managing by remember { mutableStateOf(startSpace == "manage") }
-    var adding by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(startSpace == "add") }
     var query by remember { mutableStateOf("") }
-    var st by remember { mutableStateOf<Op<PlantInfo>>(Op.Idle) }
-    var addSp by remember { mutableStateOf("") }
-
-    fun find() {
-        val n = name.trim()
-        if (n.isBlank()) return
-        val kb = Kb.find(n)
-        if (kb != null) {
-            st = Op.Done(PlantInfo(true, kb.hindi, kb.english, "", "high", kb.light, "", ""))
-            return
-        }
-        scope.launch {
-            st = Op.Loading
-            st = runOp { Services.brain.addByName(n) }
-        }
-    }
 
     val shown = plants.filter {
         inSpace(it, sel, spaces) && (query.isBlank() || it.hindi.contains(query, true) || it.english.contains(query, true) ||
@@ -264,41 +365,14 @@ fun PlantsScreen(nav: NavController, startSpace: String?) {
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SoftButton(if (managing) "Jagah band karo" else "Jagah banao / hatao") { managing = !managing }
-                            SoftButton(if (adding) "Jodna band karo" else "Naya paudha") { adding = !adding }
+                            SoftButton(if (adding) "Jodna band karo" else "Likh kar jodo") { adding = !adding }
                         }
                     }
                 }
                 if (managing) item { SpaceManagerCard { managing = false } }
                 if (adding) item {
-                    Glass(Modifier.fillMaxWidth(), fill = PD.cyan) {
-                        Txt("Paudhe ka naam likho", 18, serif = true, caps = true)
-                        Spacer(Modifier.height(10.dp))
-                        PdField(name, { name = it; st = Op.Idle }, "Jaise: Mogra, Money plant", Modifier.fillMaxWidth(), onSend = { find() })
-                        Spacer(Modifier.height(12.dp))
-                        when (val s = st) {
-                            is Op.Loading -> Thinking("Dhoondh raha hoon")
-                            is Op.Done -> {
-                                InfoCard(s.v)
-                                Spacer(Modifier.height(12.dp))
-                                if (s.v.ok && s.v.hindi.isNotBlank()) {
-                                    Txt("Jagah", 11, FontWeight.Bold, caps = true)
-                                    Spacer(Modifier.height(6.dp))
-                                    SpaceAssign(addSp) { addSp = it }
-                                    Spacer(Modifier.height(12.dp))
-                                    GlowButton("Save karo", Modifier.fillMaxWidth(), Icons.Filled.Add) {
-                                        val cur = sel
-                                        val sp = if (addSp.isNotBlank()) addSp else if (cur != null && cur != "none") cur else ""
-                                        Services.store.add(s.v.toPlant().copy(space = sp))
-                                        adding = false; name = ""; st = Op.Idle
-                                    }
-                                }
-                            }
-                            is Op.Fail -> Txt(s.msg, 14, FontWeight.Bold, PD.danger)
-                            else -> {}
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        GlowButton("Dhundho", icon = Icons.Filled.Search, fill = Color.White) { find() }
-                    }
+                    val cur = sel
+                    QuickAddCard(if (cur != null && cur != "none") cur else "") { adding = false }
                 }
                 if (plants.size > 6) item { PdField(query, { query = it }, "Paudha dhundho...", Modifier.fillMaxWidth()) }
                 if (shown.isEmpty()) item { Txt("Yahan abhi koi paudha nahi.", 15, color = PD.muted) }

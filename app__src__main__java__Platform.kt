@@ -69,7 +69,10 @@ class Speaker(ctx: Context) {
     }
 
     private fun sys(text: String) {
-        if (hindiReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pd")
+        val en = Services.settings.lang == "English"
+        val r = tts?.setLanguage(if (en) Locale("en", "IN") else Locale("hi", "IN"))
+        val ok = r != null && r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+        if (ok) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pd")
     }
 
     fun speak(text: String) {

@@ -318,18 +318,18 @@ fun Ticker(text: String) {
 fun MicOrb(listening: Boolean, orb: Dp = 84.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tick = rememberHaptic()
     val t = rememberInfiniteTransition(label = "mic")
-    val pulse = t.animateFloat(
+    val pulse = if (listening) t.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing)),
         label = "pulse"
-    )
+    ) else null
     Box(
         modifier
             .size(orb)
             .drawBehind {
                 if (listening) {
                     for (i in 0..1) {
-                        val p = (pulse.value + i * 0.5f) % 1f
+                        val p = ((pulse?.value ?: 0f) + i * 0.5f) % 1f
                         drawCircle(
                             color = Color.Black.copy(alpha = (1f - p) * 0.6f),
                             radius = (size.minDimension / 2f) * (1f + p * 0.8f),

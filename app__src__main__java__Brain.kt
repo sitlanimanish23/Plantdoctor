@@ -8,6 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -18,7 +19,8 @@ class BrainException(msg: String) : Exception(msg)
 data class PlantInfo(
     val ok: Boolean, val hindi: String, val english: String, val scientific: String,
     val confidence: String, val light: String, val note: String, val speech: String,
-    val look: JSONObject? = null
+    val look: JSONObject? = null,
+    val care: JSONObject? = null
 )
 data class Question(val q: String, val options: List<String>)
 data class DiagFinal(
@@ -55,6 +57,12 @@ private fun clean(s: String): String {
 
 const val FAST_MODEL = "gemini-3.5-flash-lite"
 
+private const val SYS_MIN = "Tum paudhon ke expert ho. Hamesha sirf valid JSON do, JSON ke bahar kuch nahi."
+
+private const val CARE_FMT = "\"care\": {\"light\": \"ek line\", \"water\": \"ek line\", \"feed\": \"ek line\", \"watch\": \"ek-do chhote vakya: aam samasya\", \"months\": \"khaad ke mahine jaise 3-10\"}, "
+
+private const val LOOK_FMT = "\"look\": {\"structure\": \"branch|rosette|vine|arch|column|bulb|petiole\", \"leaf\": \"oval|lance|heart|round|sword|blade|serrated|split|paddle|compound\", \"leaf_hex\": \"#RRGGBB\", \"flower\": \"none|star|round|rose|pom|daisy|trumpet|cluster|spike|spathe|pinwheel\", \"flower_hex\": \"#RRGGBB\", \"fruit\": \"none|lemon|chilli|tomato\", \"fruit_hex\": \"#RRGGBB\", \"pot_hex\": \"#RRGGBB ya khaali\", \"extra\": \"bands|teeth|var|stripe|tall|short ya khaali\"}"
+
 private val SYSTEM = """
 Tum "Plant Doctor" ho: ek experienced botanist aur horticulturist jo Hinglish mein (Roman letters mein Hindi + English mix) ek dost ki tarah baat karta hai. Bolchaal natural Indian ho, kitabi ya angrezi-style nahi. Chhote vakya. Koi lamba lecture nahi.
 
@@ -74,7 +82,7 @@ SACHAI KE RULES (sabse zaroori):
     NPK = santulit, aam paudhon mein har 4-6 hafte. DAP = zyada phosphorus, jad aur phool-phal wale paudhon ke liye; sajawati patte wale paudhon ko kam chahiye. Bone meal = phosphorus, gulab aur phool wale paudhe. Nitrogen ki kami = purane patte poore peele. Iron ki kami = naye patte peele, nasein hari. Magnesium ki kami = purane patte beech se peele, nasein hari.
 11. Paudhe ka naam: ek Hindi (ya aam Bhartiya) naam Roman mein aur ek English naam. Zyada naam nahi.
 12. Jawab chhota rakho: aam taur par 2-3 chhote vakya. Pehle jawab do, phir (zarurat ho to) sirf ek sawal. Agar user "aap batao" ya "jo theek lage" bole to sawal mat poochho, apni sabse achhi salah do aur batao kya maana. Agar user "ek line" ya "chhota" bole to sirf EK vakya.
-13. "speech" field hamesha Devanagari Hindi mein ho (English shabd jaise NPK ya neem oil ko Devanagari mein likho), chhota.
+13. Agar "Jawab ki bhasha" di ho to usi bhasha mein jawab do (JSON ke keys waise hi rahein). "speech" field hamesha Devanagari Hindi mein ho (agar bhasha English ho to English mein) (English shabd jaise NPK ya neem oil ko Devanagari mein likho), chhota.
 """.trimIndent()
 
 class Brain(
@@ -90,9 +98,20 @@ class Brain(
 
     private fun fastModel(): String = Services.settings.fastModel.trim().ifBlank { FAST_MODEL }
 
+    private var thinkOk = true
+
+    private fun langName(): String = when (Services.settings.lang) {
+        "English" -> "simple English"
+        "Hindi" -> "shuddh Hindi (Devanagari)"
+        else -> "Hinglish (Roman letters)"
+    }
+
     private fun context(plant: Plant?, protocols: Boolean): String {
         val sb = StringBuilder()
         sb.append("Aaj ki tareekh: ").append(today()).append(".\n")
+        sb.append("Jawab ki bhasha: ").append(langName()).append(".\n")
+        val wl = Weather.contextLine()
+        if (wl.isNotBlank()) sb.append(wl).append("\n")
         if (plant == null) {
             sb.append("Paudha: pata nahi.\n")
         } else {
@@ -113,7 +132,7 @@ class Brain(
 
     private fun buildBody(
         task: String, images: List<String>, history: List<Pair<String, String>>,
-        json: Boolean, think: Boolean
+        json: Boolean, think: Boolean, sys: String = SYSTEM
     ): String {
         val contents = JSONArray()
         for ((role, text) in history) {
@@ -132,19 +151,19 @@ class Brain(
         if (json) gen.put("responseMimeType", "application/json")
         if (think) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
         return JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
             .put("contents", contents)
             .put("generationConfig", gen)
             .toString()
     }
 
-    private fun open(model: String, stream: Boolean, body: String, key: String): HttpURLConnection {
+    private fun open(model: String, stream: Boolean, body: String, key: String, readMs: Int = 90000): HttpURLConnection {
         val u = "https://generativelanguage.googleapis.com/v1beta/models/" + model +
             (if (stream) ":streamGenerateContent?alt=sse" else ":generateContent")
         val c = URL(u).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.connectTimeout = 15000
-        c.readTimeout = 90000
+        c.readTimeout = readMs
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("x-goog-api-key", key)
@@ -182,12 +201,15 @@ class Brain(
         task: String,
         images: List<String> = emptyList(),
         history: List<Pair<String, String>> = emptyList(),
-        fast: Boolean = false
+        fast: Boolean = false,
+        sys: String = SYSTEM,
+        think: Boolean = false,
+        readMs: Int = 60000
     ): JSONObject = withContext(Dispatchers.IO) {
         val k = key().trim()
         if (k.isEmpty()) throw BrainException("Pehle Settings mein free Gemini key daalo.")
-        val plain = buildBody(task, images, history, json = true, think = false)
-        val thinking = if (fast) null else buildBody(task, images, history, json = true, think = true)
+        val plain = buildBody(task, images, history, json = true, think = false, sys = sys)
+        val thinking = if (fast || !think || !thinkOk) null else buildBody(task, images, history, json = true, think = true, sys = sys)
         val models = if (fast) listOf(fastModel()) else listOf(mainModel(), fastModel()).distinct()
         var last = "Kuch gadbad hui. Phir try karo."
         for (m in models) {
@@ -195,19 +217,23 @@ class Brain(
             var triedPlain = thinking == null
             while (true) {
                 try {
-                    val c = open(m, false, body, k)
+                    val c = open(m, false, body, k, readMs)
                     val code = c.responseCode
                     val txt = readAll(c, code)
                     if (code in 200..299) return@withContext parseJson(txt)
                     if (code == 400 && !triedPlain && !txt.contains("API key", ignoreCase = true)) {
                         body = plain
                         triedPlain = true
+                        thinkOk = false
                         continue
                     }
                     last = errorText(code, txt)
                     break
                 } catch (e: BrainException) {
                     throw e
+                } catch (e: SocketTimeoutException) {
+                    last = "Server dheere hai. Phir try karo."
+                    break
                 } catch (e: IOException) {
                     throw BrainException("Net nahi chal raha. Check karo.")
                 } catch (e: JSONException) {
@@ -226,7 +252,81 @@ class Brain(
 
     private fun toInfo(o: JSONObject) = PlantInfo(
         o.optBoolean("ok", false), o.str("hindi"), o.str("english"), o.str("scientific"),
-        o.str("confidence"), o.str("light"), o.str("note"), o.str("speech"), o.optJSONObject("look")
+        o.str("confidence"), o.str("light"), o.str("note"), o.str("speech"), o.optJSONObject("look"), o.optJSONObject("care")
+    )
+
+    private val infoFormat =
+        "Sirf JSON do: {\"ok\": true ya false, \"hindi\": \"\", \"english\": \"\", \"scientific\": \"\", " +
+            "\"confidence\": \"high ya medium ya low\", \"light\": \"ek line mein roshni\", " +
+            "\"note\": \"chhoti baat ya khaali\", \"speech\": \"Devanagari mein naam aur roshni\", " +
+            "\"look\": {\"structure\": \"branch|rosette|vine|arch|column|bulb|petiole\", " +
+            "\"leaf\": \"oval|lance|heart|round|sword|blade|serrated|split|paddle|compound\", \"leaf_hex\": \"#RRGGBB asli patte ka rang\", " +
+            "\"flower\": \"none|star|round|rose|pom|daisy|trumpet|cluster|spike|spathe|pinwheel\", \"flower_hex\": \"#RRGGBB\", " +
+            "\"fruit\": \"none|lemon|chilli|tomato\", \"fruit_hex\": \"#RRGGBB\", \"pot_hex\": \"#RRGGBB gamle ka rang agar photo mein dikhe, warna khaali\", " +
+            "\"extra\": \"bands|teeth|var|stripe|tall|short ya khaali\"}}. look mein wahi batao jo photo mein dikh raha hai (rang sahi rakho). "
+
+    suspend fun identify(images: List<String>, hint: String = ""): PlantInfo = toInfo(
+        call(
+            "Kaam: paudhe ki pehchan. Photos: pehli patti ki close-up, doosri poora paudha, teesri (agar ho) phool. " +
+                infoFormat + "Agar photo se pakka pehchan nahi ho sakti to ok=false aur note mein bolo kaisi photo lo. " + hint,
+            images
+        )
+    )
+
+    suspend fun addByName(name: String): PlantInfo = toInfo(
+        call(
+            "Kaam: user ne paudhe ka naam likha hai: \"" + name + "\". Use pehchano. Sirf JSON do: {\"ok\": true ya false, " +
+                "\"hindi\": \"aam Bhartiya naam Roman mein\", \"english\": \"\", \"scientific\": \"\", " +
+                "\"confidence\": \"high ya medium ya low\", \"light\": \"ek line\", \"note\": \"khaali ya poochho\", " +
+                CARE_FMT + LOOK_FMT + "}. Agar naam se paudha pakka nahi pehchana jaata, ok=false aur note mein poochho.",
+            fast = true, sys = SYS_MIN, readMs = 30000
+        )
+    )
+
+    /** Bahut saare naam ek hi call mein. */
+    suspend fun addMany(names: List<String>): List<Pair<String, PlantInfo>> {
+        val o = call(
+            "Kaam: ye paudhon ke naam hain: " + names.joinToString(" | ") + ". Har ek ko pehchano. Sirf JSON do: " +
+                "{\"plants\": [{\"name\": \"jaisa likha tha\", \"ok\": true ya false, \"hindi\": \"aam Bhartiya naam Roman mein\", " +
+                "\"english\": \"\", \"scientific\": \"\", \"light\": \"ek line\", " + CARE_FMT + LOOK_FMT + "}]}.",
+            fast = true, sys = SYS_MIN, readMs = 60000
+        )
+        val arr = o.optJSONArray("plants") ?: return emptyList()
+        val out = ArrayList<Pair<String, PlantInfo>>()
+        for (i in 0 until arr.length()) {
+            val x = arr.optJSONObject(i) ?: continue
+            out.add(x.str("name") to toInfo(x))
+        }
+        return out
+    }
+
+    /** Pehla, bahut tez jawab: sirf naam. */
+    suspend fun identifyQuick(images: List<String>): PlantInfo {
+        val o = call(
+            "Paudhe ki pehchan. Sirf JSON do: {\"ok\": true ya false, \"hindi\": \"aam Bhartiya naam Roman mein\", " +
+                "\"english\": \"\", \"scientific\": \"\", \"confidence\": \"high ya medium ya low\"}. Pakka pehchan na ho to ok=false.",
+            images, fast = true, sys = SYS_MIN, readMs = 25000
+        )
+        return PlantInfo(o.optBoolean("ok", false), o.str("hindi"), o.str("english"), o.str("scientific"), o.str("confidence"), "", "", "")
+    }
+
+    /** Peeche chalne wala dusra hissa: asli rang (look), note, aur library mein na ho to care. */
+    suspend fun identifyDetail(images: List<String>, q: PlantInfo, needCare: Boolean): PlantInfo {
+        val o = call(
+            "Paudha: " + q.hindi + " (" + q.english + ", " + q.scientific + "). Photo dekh kar sirf JSON do: " +
+                "{\"confidence\": \"high ya medium ya low\", \"note\": \"chhoti baat ya khaali\", " +
+                (if (needCare) "\"light\": \"ek line\", " + CARE_FMT else "") + LOOK_FMT + "}. look mein wahi batao jo photo mein dikh raha hai (rang sahi rakho).",
+            images, sys = SYS_MIN, readMs = 45000
+        )
+        return q.copy(
+            confidence = o.str("confidence").ifBlank { q.confidence }, note = o.str("note"),
+            light = o.str("light"), look = o.optJSONObject("look"), care = o.optJSONObject("care")
+        )
+    }
+
+    private fun toInfo(o: JSONObject) = PlantInfo(
+        o.optBoolean("ok", false), o.str("hindi"), o.str("english"), o.str("scientific"),
+        o.str("confidence"), o.str("light"), o.str("note"), o.str("speech"), o.optJSONObject("look"), o.optJSONObject("care")
     )
 
     private val infoFormat =
@@ -274,7 +374,7 @@ class Brain(
             "\"speech\": \"Devanagari mein 2-3 chhote vakya: samasya aur sabse zaroori step\"}. " +
             "status=need_info tabhi do jab 1-2 sawal ke bina karan pakka na ho (sawal max 2, har ke 2-4 chhote options). " +
             "Warna status=final. Steps 2 se 4, har step chhota."
-        val o = call(task, images)
+        val o = call(task, images, think = true)
         val looks = o.str("looks_like")
         if (o.str("status") == "need_info" && answers.isEmpty()) {
             val qs = ArrayList<Question>()
@@ -308,44 +408,47 @@ class Brain(
             "\"steps\": [{\"do\": \"\", \"strength\": \"pakka ya madad\"}], " +
             "\"recheck_days\": number (0 agar ab dekhne ki zaroorat nahi), \"speech\": \"Devanagari mein\"}. " +
             "Agar sudhar nahi hua to ilaaj badlo ya karan dobara socho."
-        val o = call(task, images)
+        val o = call(task, images, think = true)
         return FollowUp(
             o.str("status").lowercase(), o.str("message"), o.optJSONArray("steps").steps(),
             o.optInt("recheck_days", 0), o.str("speech")
         )
     }
 
-    /** Jawab ek-ek shabd karke aata hai (streaming), isliye turant dikhna shuru hota hai. */
+    /** Jawab shabd-shabd karke aata hai. Awaaz wala hissa pehle aata hai, isliye bolna turant shuru ho jaata hai. */
     suspend fun askStream(
-        question: String, plant: Plant?, history: List<Pair<String, String>>, onText: (String) -> Unit
+        question: String, plant: Plant?, history: List<Pair<String, String>>,
+        onText: (String) -> Unit, onSpeech: (String) -> Unit
     ): Reply = withContext(Dispatchers.IO) {
         val k = key().trim()
         if (k.isEmpty()) throw BrainException("Pehle Settings mein free Gemini key daalo.")
         val brief = Regex("ek line|one line|ek hi line|chhota|short|brief|एक लाइन|एक पंक्ति|संक्षेप", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val lenRule = if (brief) "sirf ek chhota vakya" else "2-3 chhote vakya"
+        val speechLang = if (Services.settings.lang == "English") "simple English" else "Devanagari Hindi (English shabd Devanagari mein)"
         val ck = if (history.isEmpty()) (plant?.id ?: "-") + "|" + question.trim().lowercase() + "|" + today() + "|" + brief else null
         if (ck != null) {
             val hit = askCache[ck]
             if (hit != null) {
-                withContext(Dispatchers.Main) { onText(hit.text) }
+                withContext(Dispatchers.Main) { onSpeech(hit.speech); onText(hit.text) }
                 return@withContext hit
             }
         }
         val task = context(plant, false) + "User ka sawal: " + question + "\n" +
-            "Format: pehle " + lenRule + " Hinglish Roman mein, seedha kaam ki baat. Pehle jawab do; sawal tabhi jab bina uske salah galat ho sakti hai, aur sirf ek. " +
-            "Phir nayi line mein sirf ||| likho. Uske baad wahi baat Devanagari Hindi mein bolne ke liye, chhoti. " +
-            "JSON ya markdown mat likho."
+            "Format: sabse pehle " + lenRule + " " + speechLang + " mein, bolne ke liye likho. Phir nayi line mein sirf ||| likho. " +
+            "Uske baad wahi jawab " + langName() + " mein (screen par dikhane ke liye). Pehle jawab do; sawal tabhi jab bina uske " +
+            "salah galat ho sakti hai, aur sirf ek. JSON ya markdown mat likho."
         val body = buildBody(task, emptyList(), history, json = false, think = false)
         var last = "Kuch gadbad hui. Phir try karo."
         for (m in listOf(fastModel(), mainModel()).distinct()) {
             try {
-                val c = open(m, true, body, k)
+                val c = open(m, true, body, k, 40000)
                 val code = c.responseCode
                 if (code !in 200..299) {
                     last = errorText(code, readAll(c, code))
                     continue
                 }
                 val acc = StringBuilder()
+                var spoke = false
                 c.inputStream.bufferedReader().use { r ->
                     while (true) {
                         val line = r.readLine() ?: break
@@ -359,14 +462,26 @@ class Brain(
                             val pt = parts.optJSONObject(i) ?: continue
                             if (pt.has("text") && !pt.optBoolean("thought", false)) acc.append(pt.optString("text"))
                         }
-                        val shown = acc.toString().substringBefore("|||").trim()
-                        withContext(Dispatchers.Main) { onText(shown) }
+                        val cur = acc.toString()
+                        val idx = cur.indexOf("|||")
+                        if (idx >= 0) {
+                            val sp0 = cur.substring(0, idx).trim()
+                            if (!spoke && sp0.isNotBlank()) {
+                                spoke = true
+                                withContext(Dispatchers.Main) { onSpeech(sp0) }
+                            }
+                            val shown = cur.substring(idx + 3).trim()
+                            withContext(Dispatchers.Main) { onText(shown) }
+                        }
                     }
                 }
                 val all = acc.toString()
-                val text = all.substringBefore("|||").trim()
+                val idx = all.indexOf("|||")
+                val speech = if (idx >= 0) all.substring(0, idx).trim() else ""
+                val text = if (idx >= 0) all.substring(idx + 3).trim() else all.trim()
                 if (text.isNotBlank()) {
-                    val reply = Reply(text, all.substringAfter("|||", "").trim())
+                    if (idx < 0) withContext(Dispatchers.Main) { onText(text) }
+                    val reply = Reply(text, speech)
                     if (ck != null) {
                         askCache[ck] = reply
                         if (askCache.size > 40) askCache.remove(askCache.keys.first())
@@ -376,6 +491,8 @@ class Brain(
                 last = "Jawab nahi aaya. Phir try karo."
             } catch (e: BrainException) {
                 throw e
+            } catch (e: SocketTimeoutException) {
+                last = "Server dheere hai. Phir try karo."
             } catch (e: IOException) {
                 throw BrainException("Net nahi chal raha. Check karo.")
             }

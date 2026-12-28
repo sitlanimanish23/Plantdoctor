@@ -116,8 +116,8 @@ object AppLog {
 data class PnResult(val scientific: String, val genus: String, val common: String, val score: Double)
 
 object PlantNet {
-    suspend fun identify(key: String, files: List<File>): List<PnResult> = withContext(Dispatchers.IO) {
-        val jpgs = files.map { ImageUtil.jpegBytes(it) }.filter { it.isNotEmpty() }
+    suspend fun identify(key: String, jpgs0: List<ByteArray>): List<PnResult> = withContext(Dispatchers.IO) {
+        val jpgs = jpgs0.filter { it.isNotEmpty() }
         if (jpgs.isEmpty()) return@withContext emptyList<PnResult>()
         val defaults = listOf("leaf", "habit", "flower")
         var organs = jpgs.indices.map { defaults.getOrElse(it) { "auto" } }

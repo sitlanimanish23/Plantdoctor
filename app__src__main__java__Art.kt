@@ -116,6 +116,62 @@ sadabahar|branch|oval|2E8B4A|round|FF7FB5|none|000000|
 rugmini|branch|oval|2F8F46|cluster|FF3B30|none|000000|
 champa|bulb|paddle|2E8B57|pinwheel|FFFFFF|none|000000|plumeria
 lemongrass|rosette|blade|8BC34A|none|000000|none|000000|tall
+rajnigandha|rosette|blade|4FA84A|spike|FFFFFF|none|000000|tall
+kaner|branch|lance|2E8B3A|star|FF6FA5|none|000000|
+madhumalti|vine|oval|3E9B3E|cluster|FF4F7B|none|000000|
+tagar|branch|oval|1F7A3C|star|FFFFFF|none|000000|
+dahlia|branch|serrated|2F8F3E|pom|E91E8C|none|000000|
+petunia|branch|oval|4CAF50|trumpet|B14FE0|none|000000|short
+zinnia|branch|oval|3A9E3F|daisy|FF6B35|none|000000|
+cosmos|branch|lance|4FB04E|daisy|FF8FB1|none|000000|
+gulmehndi|branch|lance|3E9B3E|round|FF5DA2|none|000000|
+canna|petiole|paddle|2E8B57|trumpet|FF5A1F|none|000000|
+geranium|branch|round|3E9B3E|round|E8344E|none|000000|
+lantana|branch|serrated|3A9E3F|cluster|FF9F1C|none|000000|
+gerbera|rosette|serrated|3A9E3F|daisy|FF6B35|none|000000|
+orchid|rosette|paddle|2E8B57|pinwheel|C26BFF|none|000000|
+surajmukhi|branch|heart|3A9E3F|daisy|FFD43B|none|000000|big
+gaillardia|branch|lance|3E9B3E|daisy|E8344E|none|000000|
+hydrangea|branch|oval|2E8B57|cluster|6EA8FF|none|000000|
+lavender|branch|lance|7A9E5A|spike|8E6FE0|none|000000|
+pansy|branch|round|3E9B3E|round|8E44AD|none|000000|short
+dracaena|bulb|lance|2E8B57|none|000000|none|000000|
+croton|branch|paddle|D9731A|none|000000|none|000000|
+calathea|branch|paddle|2F7A4A|none|000000|none|000000|bands
+philodendron|petiole|heart|2E8B57|none|000000|none|000000|
+syngonium|petiole|heart|6CC24A|none|000000|none|000000|
+anthurium|petiole|heart|1F7A45|spathe|E8344E|none|000000|
+aglaonema|rosette|lance|2F7A4A|none|000000|none|000000|var
+dieffenbachia|petiole|paddle|3E9B3E|none|000000|none|000000|var
+parlor palm|arch|lance|3FA34D|none|000000|none|000000|palm
+english ivy|vine|heart|2F7A4A|none|000000|none|000000|
+tradescantia|vine|oval|8E44AD|none|000000|none|000000|
+coleus|branch|serrated|B5338A|none|000000|none|000000|
+begonia|branch|heart|2E8B57|round|FF6FA5|none|000000|
+lal pari|branch|oval|2E8B3A|cluster|E0201C|none|000000|
+kalanchoe|branch|round|3E9B5A|cluster|FF7A30|none|000000|
+echeveria|rosette|paddle|8FBF9F|none|000000|none|000000|short
+haworthia|rosette|lance|2E7D4F|none|000000|none|000000|short+bands
+thor|column|none|4CAF70|none|000000|none|000000|
+dhaniya|branch|compound|5CBF4A|cluster|FFFFFF|none|000000|short
+methi|branch|round|4FB04E|none|000000|none|000000|short
+ajwain|branch|serrated|5CBF4A|none|000000|none|000000|
+krishna tulsi|branch|serrated|6B3FA0|spike|C9A6FF|none|000000|
+ashwagandha|branch|oval|5E9E4A|none|000000|tomato|FF9F1C|
+giloy|vine|heart|3E9B3E|none|000000|none|000000|
+brahmi|branch|round|5CBF4A|star|FFFFFF|none|000000|short
+karela|vine|serrated|3E9B3E|star|FFD43B|none|000000|
+baingan|branch|paddle|5E8E4A|star|9B59D0|tomato|6A1B9A|
+bhindi|branch|serrated|3E9B3E|trumpet|FFF176|chilli|7CB342|
+palak|rosette|oval|2E8B3A|none|000000|none|000000|short
+adrak|rosette|blade|3E9B3E|none|000000|none|000000|tall
+haldi|rosette|lance|2E9E4A|spike|FF8FB1|none|000000|
+strawberry|branch|serrated|2E8B3A|star|FFFFFF|tomato|E53935|short
+anar|branch|lance|3E9B3E|trumpet|FF5A1F|tomato|D32F2F|
+bodhi|petiole|heart|3E9B3E|none|000000|none|000000|
+lucky bamboo|column|none|6BBF59|none|000000|none|000000|plain
+harsingar|branch|lance|3E8B3A|star|FFFFFF|none|000000|
+kela|petiole|paddle|4CAF50|none|000000|none|000000|
 """
 
     val recipes: Map<String, ArtSpec> by lazy {
@@ -140,7 +196,8 @@ lemongrass|rosette|blade|8BC34A|none|000000|none|000000|tall
     }
 
     /** Paudhe ka asli "look": library recipe + AI ne photo se jo dekha. */
-    fun build(plantId: String, kb: KbPlant?, look: JSONObject?): ArtSpec {
+    fun build(plantId: String, kb: KbPlant?, lookIn: JSONObject?): ArtSpec {
+        val look = lookIn ?: Learned.lookOf(kb)
         val seed = seedOf(plantId)
         val rec = kb?.let { recipes[it.hindi.lowercase()] }
         var base = rec ?: ArtSpec(leafHex = 0x2F9E44 + (seed % 5) * 0x050A03)
@@ -390,7 +447,7 @@ class ArtGen(private val sp: ArtSpec) {
                 circ(l, x, y - 6 * rr * 0.5, rr * 0.22, col, 0.8)
             }
             "spathe" -> {
-                poly(l, tx(leafPts("lance", rr * 2.4, rr * 1.5), x, y, a), 0xFFFFFF, 1.2)
+                poly(l, tx(leafPts("lance", rr * 2.4, rr * 1.5), x, y, a), col, 1.2)
                 poly(l, tx(leafPts("oval", rr * 1.0, rr * 0.4), x, y - rr * 0.2, a), 0xF2C94C, 0.9)
             }
             "pinwheel" -> {
@@ -455,7 +512,7 @@ class ArtGen(private val sp: ArtSpec) {
         val ex = sp.extra
         val short = "short" in ex
         val n = if (short) 8 else 4 + (r.f() * 3).toInt()
-        val hh = if (short) 15.0 else 34.0
+        val hh = if (short) 20.0 else 34.0
         val (lk, wk) = leafSize(sp.leaf)
         val tips = ArrayList<P>()
         for (i in 0 until n) {
@@ -483,10 +540,11 @@ class ArtGen(private val sp: ArtSpec) {
         }
         if (sp.flower != "none") {
             val fr = ArtRng(sp.seed + 99)
-            val big = when (sp.flower) {
+            var big = when (sp.flower) {
                 "rose" -> 5.4; "trumpet" -> 7.4; "pom" -> 5.2; "daisy" -> 5.6; "star" -> 3.6; "round" -> 4.2
                 "pinwheel" -> 4.6; "cluster" -> 4.4; "spike" -> 3.0; "spathe" -> 3.6; else -> 4.5
             }
+            if ("big" in ex) big *= 1.5
             for (tip in tips) {
                 val a = fr.r(0.0, 1.0)
                 if (sp.flower == "spike") flower(back, "spike", tip.x, tip.y - 1, big, sp.flowerHex)
@@ -501,6 +559,8 @@ class ArtGen(private val sp: ArtSpec) {
         val tall = if ("tall" in ex) 1.25 else 1.0
         var (lk, wk) = leafSize(sp.leaf)
         if (sp.leaf == "lance") { lk = 27.0; wk = 9.5 }
+        val sc = if ("short" in ex) 0.7 else 1.0
+        lk *= sc; wk *= sc
         val spread = when (sp.leaf) { "sword" -> 40.0; "lance" -> 75.0; "blade" -> 68.0; else -> 55.0 }
         val order = (0 until n).sortedBy { -abs(it.toDouble() / (n - 1) - 0.5) }
         for (i in order) {
@@ -510,7 +570,7 @@ class ArtGen(private val sp: ArtSpec) {
             val x0 = 50 + u * 6
             if (sp.leaf == "blade") {
                 val bend = 0.5 * (if (u >= 0) 1 else -1) * (0.5 + abs(u))
-                val (pts, cl) = bladePts(ln, 4.2, bend * 0.9)
+                val (pts, cl) = bladePts(ln, 4.2 * sc, bend * 0.9)
                 poly(back, tx(pts, x0, 70.0, ang * 0.55), lc, 1.4)
                 if ("stripe" in ex) line(back, tx(cl, x0, 70.0, ang * 0.55), 0xF2F2C8, 0.9)
             } else {
@@ -522,6 +582,16 @@ class ArtGen(private val sp: ArtSpec) {
                 val tipx = 50.0 + sd * 9; val tipy = 70.0 - 40.0
                 tube(back, listOf(P(50.0 + sd * 2, 70.0), P(50.0 + sd * 6, 55.0), P(tipx, tipy)), 1.3, stem)
                 flower(back, "spathe", tipx, tipy + 1, 4.2, 0xFFFFFF, sd * 0.25)
+            }
+        }
+        if (sp.flower != "none" && "lily" !in ex) {
+            val hs = if ("short" in ex) 0.7 else 1.0
+            for ((sd, hh) in listOf(-1 to 44.0, 1 to 36.0)) {
+                val tipx = 50.0 + sd * 7; val tipy = 70.0 - hh * hs
+                tube(back, listOf(P(50.0 + sd * 2, 70.0), P(50.0 + sd * 4, 56.0), P(tipx, tipy)), 1.3, stem)
+                val rad = when (sp.flower) { "spike" -> 3.4; "daisy" -> 5.4; "pinwheel" -> 5.0; else -> 4.6 }
+                if (sp.flower == "spike") flower(back, "spike", tipx, tipy, rad, sp.flowerHex)
+                else flower(back, sp.flower, tipx, tipy - 2, rad, sp.flowerHex, sd * 0.3)
             }
         }
     }
@@ -542,7 +612,11 @@ class ArtGen(private val sp: ArtSpec) {
                 if (k % 2 == 1 && vi == 2) continue
                 val tg = tang(pts[k - 1], pts[k])
                 val sd = if (k % 2 == 1) 1 else -1
-                leaf(front, "heart", pts[k].x, pts[k].y, tg + sd * 1.1, 9.5 * r.r(0.85, 1.05), 9.0, null, true, ex)
+                val kind = if (sp.leaf == "oval" || sp.leaf == "round" || sp.leaf == "serrated" || sp.leaf == "lance") sp.leaf else "heart"
+                val lv = when (kind) { "heart" -> 9.5; "oval" -> 8.5; "round" -> 6.5; "serrated" -> 8.5; else -> 10.0 }
+                val wv = when (kind) { "heart" -> 9.0; "oval" -> 5.5; "round" -> 6.5; "serrated" -> 5.5; else -> 3.6 }
+                leaf(front, kind, pts[k].x, pts[k].y, tg + sd * 1.1, lv * r.r(0.85, 1.05), wv, null, true, ex)
+                if (sp.flower != "none" && k % 4 == 0) flower(front, sp.flower, pts[k].x, pts[k].y - 2, 3.2, sp.flowerHex)
             }
         }
     }
@@ -577,6 +651,15 @@ class ArtGen(private val sp: ArtSpec) {
 
     private fun stColumn() {
         val col = sp.leafHex; val h = 36.0
+        if ("plain" in sp.extra) {
+            for ((dx, hh) in listOf(-8 to 30.0, 0 to 38.0, 8 to 26.0)) {
+                tube(back, listOf(P(50.0 + dx, 70.0), P(50.0 + dx, 70 - hh)), 6.0, col)
+                for (yy in doubleArrayOf(10.0, 20.0)) line(back, listOf(P(50.0 + dx - 3, 70 - yy), P(50.0 + dx + 3, 70 - yy)), shade(col, 0.6), 0.8)
+                leaf(back, "lance", 50.0 + dx, 70 - hh, -0.5, 9.0, 3.2, null, false)
+                leaf(back, "lance", 50.0 + dx, 70 - hh, 0.5, 9.0, 3.2, null, false)
+            }
+            return
+        }
         tube(back, listOf(P(50.0, 70.0), P(50.0, 70 - h)), 15.0, col)
         for (dx in intArrayOf(-4, 0, 4)) line(back, listOf(P(50.0 + dx, 68.0), P(50 + dx * 0.8, 70 - h + 3)), shade(col, 0.62), 0.8)
         val arms = arrayOf(doubleArrayOf(-1.0, 52.0, 13.0), doubleArrayOf(1.0, 45.0, 12.0))
@@ -626,9 +709,13 @@ class ArtGen(private val sp: ArtSpec) {
             if (split) {
                 leaf(back, "split", tip.x, tip.y, ang * 0.8 + u * 0.4, 20.0, 22.0, null, true)
             } else {
-                leaf(back, "paddle", tip.x, tip.y, ang, 22.0, 11.0, null, false)
-                line(back, tx(listOf(pt(0.0, 0.0), pt(0.0, -19.0)), tip.x, tip.y, ang), if ("red" in ex) 0xB5483C else dark, 1.0)
+                val lk = if (sp.leaf == "heart" || sp.leaf == "oval") sp.leaf else "paddle"
+                val ln = when (lk) { "heart" -> 19.0; "oval" -> 20.0; else -> 22.0 }
+                val wn = if (lk == "heart") 17.0 else 11.0
+                leaf(back, lk, tip.x, tip.y, ang, ln, wn, null, false, ex)
+                line(back, tx(listOf(pt(0.0, 0.0), pt(0.0, -ln * 0.86)), tip.x, tip.y, ang), if ("red" in ex) 0xB5483C else dark, 1.0)
             }
+            if (i == n - 1 && sp.flower != "none") flower(back, sp.flower, 50.0, 32.0, 6.0, sp.flowerHex)
         }
     }
 }
